@@ -331,7 +331,7 @@ let flash, flashLight;
 
 async function loadAssets() {
   const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=7`)));
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=8`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
   // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
@@ -506,11 +506,12 @@ function shoot() {
   G.mag--; G.shots++; G.fireCd = CFG.fireInterval; rumble(0.15, 0.35, 50);
   sfx.shot();
   flash.visible = true; flash.material.rotation = Math.random() * 6.28; flash.userData.t = 0.04; flashLight.intensity = 25;
-  G.recoil = Math.min(G.recoil + 1, 4);
-  player.pitch += 0.011 + Math.random() * 0.004; player.yaw += (Math.random() - .5) * 0.006;
+  G.recoil = Math.min(G.recoil + 1, 6);
+  player.pitch += 0.024 + Math.random() * 0.01; player.yaw += (Math.random() - .5) * 0.018; // 반동 강화
+  G.shake = Math.max(G.shake, 0.06);
 
   const moving = Math.hypot(player.vel.x, player.vel.z) > 1;
-  const spread = (G.ads > 0.5 ? 0.004 : 0.022) + (moving ? 0.012 : 0) + (player.onGround ? 0 : 0.03) + G.recoil * 0.002;
+  const spread = (G.ads > 0.5 ? 0.004 : 0.022) + (moving ? 0.012 : 0) + (player.onGround ? 0 : 0.03) + G.recoil * 0.004;
   const ro = camera.getWorldPosition(new THREE.Vector3());
   const rd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   rd.x += (Math.random() - .5) * spread; rd.y += (Math.random() - .5) * spread; rd.z += (Math.random() - .5) * spread; rd.normalize();
@@ -801,8 +802,8 @@ function updatePlayer(dt) {
   gunRoot.rotation.set(sprinting ? -0.25 : 0, sprinting ? 0.5 : 0, 0);
   // 반동 / 재장전 애니메이션
   const k = G.fireCd > 0 ? G.fireCd / CFG.fireInterval : 0;
-  gunKick.position.set(0, 0, k * 0.06);
-  gunKick.rotation.set(k * 0.06, 0, 0);
+  gunKick.position.set(0, 0, k * 0.11);
+  gunKick.rotation.set(k * 0.14, 0, (Math.random() - .5) * k * 0.04);
   if (G.reloading > 0) {
     const p = 1 - G.reloading / CFG.reloadTime, a = Math.sin(p * Math.PI);
     gunKick.rotation.x -= a * 0.6; gunKick.rotation.z = a * 0.4; gunKick.position.y -= a * 0.12;
@@ -824,7 +825,8 @@ function updatePlayer(dt) {
 }
 
 // ── 카타나 ──
-const SWITCH_T = 0.35, KATANA = { dmg: 80, range: 2.7, arc: 1.15, dur: 0.42, slowDur: 0.7, sta: 8 };
+// range: 귀신 몸 중심까지 거리 = range + 귀신크기*rangeScale (귀신 공격 거리 약 1.8m보다 확실히 김)
+const SWITCH_T = 0.35, KATANA = { dmg: 50, range: 3.0, rangeScale: 0.5, arc: 0.9, dur: 0.42, slowDur: 0.7, sta: 10 };
 const KEY = [ // [진행도, rotX, rotZ, posX] 베기 키프레임
   [0, -0.35, 0.25, 0], [0.22, 0.35, -0.95, 0.06], [0.5, -1.35, 1.45, -0.22], [0.62, -1.4, 1.55, -0.24], [1, -0.35, 0.25, 0],
 ];
@@ -846,20 +848,26 @@ function switchWeapon(to) {
 }
 const _mf = new THREE.Vector3(), _mt = new THREE.Vector3();
 function meleeHit() {
+  // 단일 타격: 범위 안에서 조준 방향에 가장 가까운 귀신 한 마리만
   camera.getWorldDirection(_mf); _mf.y = 0; _mf.normalize();
-  let hits = 0;
+  let best = null, bestScore = Infinity;
   for (const e of enemies) {
     if (e.dying) continue;
     hitCenter(e, HITBOX[1], _mt);
     const dx = _mt.x - camera.position.x, dz = _mt.z - camera.position.z, d = Math.hypot(dx, dz);
-    if (d > KATANA.range + e.scale * 0.6) continue;
-    if (Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1)))) > KATANA.arc) continue;
-    e.hp -= KATANA.dmg; e.flash = 0.12; hits++;
-    if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
-    burst(_mt, 0x881111, 10, 5);
-    if (e.hp <= 0) killEnemy(e, false);
+    if (d > KATANA.range + e.scale * KATANA.rangeScale) continue;
+    const ang = Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1))));
+    if (ang > KATANA.arc) continue;
+    const score = ang * 3 + d * 0.2;
+    if (score < bestScore) { bestScore = score; best = e; }
   }
-  if (hits) { sfx.slash(); hitMarker(false); rumble(0.6, 0.4, 90); G.shake = Math.max(G.shake, 0.12); G.hits++; }
+  if (!best) return;
+  const e = best; hitCenter(e, HITBOX[1], _mt);
+  e.hp -= KATANA.dmg; e.flash = 0.12;
+  if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
+  burst(_mt, 0x881111, 10, 5);
+  if (e.hp <= 0) killEnemy(e, false);
+  sfx.slash(); hitMarker(false); rumble(0.6, 0.4, 90); G.shake = Math.max(G.shake, 0.12); G.hits++;
 }
 function updateMelee(dt) {
   if (G.swingT >= 0) {
