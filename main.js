@@ -341,9 +341,21 @@ function removeArm(geo) {
   }
   geo.setIndex(keep);
 }
+function makeIcon(geo, id, tilt) {
+  const W = 220, H = 80, r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+  r.setSize(W, H); r.setPixelRatio(2);
+  const sc = new THREE.Scene(), m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe8e8e8 }));
+  geo.computeBoundingBox(); const bb = geo.boundingBox, c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+  m.position.set(-c.x, -c.y, -c.z); const g = new THREE.Group(); g.add(m); g.rotation.z = tilt; sc.add(g);
+  const half = Math.max(sz.x / 2 / (W / H), sz.y / 2) * 1.08;
+  const cam = new THREE.OrthographicCamera(-half * W / H, half * W / H, half, -half, -10, 10); cam.position.z = 5;
+  r.render(sc, cam);
+  const img = document.getElementById(id); if (img) img.src = r.domElement.toDataURL('image/png');
+  r.dispose(); r.forceContextLoss?.();
+}
 async function loadAssets() {
   const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=9`)));
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
   // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
@@ -354,6 +366,8 @@ async function loadAssets() {
   const kat = new THREE.Mesh(kg, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.28, fog: false }));
   const KS = 0.62; kat.scale.setScalar(KS); kat.rotation.z = -Math.PI / 2; kat.position.y = 0.65 * KS;
   katanaSwing.add(kat);
+  // HUD 무기 슬롯 아이콘: 실제 모델을 실루엣으로 렌더링 (AK는 총구 -X, 카타나는 칼끝 -X → 둘 다 왼쪽을 향함)
+  makeIcon(G2.ak47, 'icon-gun', 0); makeIcon(kg, 'icon-katana', 0.18);
   magGeo = G2.magazine; magGeo.computeVertexNormals(); magGeo.center();
   buildProps({
     pines: { hi: G2.pines_hi, lo: G2.pines_lo }, mossy: { hi: G2.mossy_hi, lo: G2.mossy_lo }, sentinels: { hi: G2.sentinels_hi, lo: G2.sentinels_lo },
@@ -419,6 +433,7 @@ const ui = {
   wave: $('wave'), enemies: $('enemies'), banner: $('banner'), hp: $('hpfill'), hpt: $('hptext'), st: $('stfill'), stt: $('sttext'),
   mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), compass: $('compass'), vig: $('vignette'),
   hit: $('hitmarker'), cross: $('crosshair'),
+  slotGun: $('slot-gun'), slotKat: $('slot-katana'), slotAmmo: $('slot-ammo'), keyGun: $('key-gun'), keyKat: $('key-katana'), slotState: $('slot-state'),
 };
 
 let G; // 게임 상태
@@ -1043,6 +1058,12 @@ function updateHUD(dt) {
   ui.st.style.width = `${G.sta}%`; ui.stt.textContent = Math.floor(G.sta); ui.st.classList.toggle('tired', G.exhausted);
   const melee = G.weapon === 'katana';
   $('ammo').classList.toggle('melee', melee);
+  // 무기 슬롯: 들고 있는 무기 강조 + 교체 키 표시
+  ui.slotGun.classList.toggle('sel', !melee); ui.slotKat.classList.toggle('sel', melee);
+  ui.slotAmmo.textContent = `${G.mag} / ${G.reserve}`; ui.slotAmmo.classList.toggle('low', G.mag <= 7);
+  const kb = input.device === 'kb', pad = input.device === 'pad';
+  ui.keyGun.textContent = kb ? '1' : pad ? 'Y' : ''; ui.keyKat.textContent = kb ? '2' : pad ? 'Y' : '';
+  ui.slotState.textContent = G.switchT > 0 ? '교체 중…' : melee ? '들고 있음: 카타나' : '들고 있음: AK-47';
   ui.mag.textContent = melee ? '카타나' : G.mag; ui.mag.classList.toggle('low', !melee && G.mag <= 7); ui.reserve.textContent = G.reserve;
   ui.reloadtip.textContent = melee ? `탄약 ${G.mag} / ${G.reserve}` : G.reloading > 0 ? '재장전 중…' : G.mag === 0 ? (G.reserve > 0 ? 'R 재장전' : '탄약 없음!') : G.mag <= 7 && G.reserve > 0 ? 'R 재장전' : '';
   ui.score.textContent = Math.floor(G.score);
