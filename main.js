@@ -23,10 +23,10 @@ const waveStats = (w) => ({
   count: 5 + w * 2,
   maxAlive: Math.min(8 + w, 22),
   hp: 50 + (w - 1) * 22,
-  speed: 2.6 + (w - 1) * 0.38,
+  speed: 3.4 + (w - 1) * 0.34,
   dmg: 8 + w * 0.7,
   boss: w % 6 === 0,
-  blink: w >= 7,
+  blink: w >= 7, // 7웨이브부터 가까운 거리에서도 순간이동
 });
 
 // ───────────────────────── 노이즈 / 지형 ─────────────────────────
@@ -314,7 +314,7 @@ let flash, flashLight;
 
 async function loadAssets() {
   const names = ['ak47', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb`)));
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=5`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, momo, momoLow] = loaded;
   buildProps({
@@ -431,7 +431,7 @@ function spawnEnemy(boss = false) {
   mesh.scale.setScalar(scale);
   let x, z;
   for (let i = 0; i < 20; i++) {
-    const a = Math.random() * Math.PI * 2, r = 45 + Math.random() * 35;
+    const a = Math.random() * Math.PI * 2, r = 30 + Math.random() * 25;
     x = player.pos.x + Math.cos(a) * r; z = player.pos.z + Math.sin(a) * r;
     if (Math.hypot(x, z) < CFG.arenaR) break;
   }
@@ -816,10 +816,10 @@ function updateEnemies(dt) {
       continue;
     }
     const dx = pp.x - m.position.x, dz = pp.z - m.position.z, dist = Math.hypot(dx, dz);
-    // 순간이동 (후반 웨이브)
+    // 순간이동: 멀리 있으면 모든 웨이브에서, 7웨이브부터는 22m 밖이면
     e.blinkCd -= dt;
-    if (s.blink && !e.boss && e.blinkCd <= 0 && dist > 22) {
-      const jump = 8 + Math.random() * 6;
+    if (!e.boss && e.blinkCd <= 0 && (dist > 40 || (s.blink && dist > 22))) {
+      const jump = Math.min(dist - 12, dist > 40 ? 14 + Math.random() * 10 : 8 + Math.random() * 6);
       m.position.x += dx / dist * jump + (Math.random() - .5) * 6; m.position.z += dz / dist * jump + (Math.random() - .5) * 6;
       e.fadeIn = 0; e.blinkCd = 4 + Math.random() * 6; sfx.whisper(m.position);
     }
@@ -834,9 +834,11 @@ function updateEnemies(dt) {
       if (od < min && od > 0.01) { vx += ox / od * (min - od) * 1.5; vz += oz / od * (min - od) * 1.5; }
     }
     const reach = 1.1 + e.scale * 0.55;
-    const sp = dist > reach * 0.8 ? e.speed : 0;
-    // 지그재그로 흔들리며 다가옴
-    const wob = Math.sin(G.time * 2.2 + e.phase) * 0.35;
+    // 멀면 빠르게 몰려오고(따라잡기), 가까우면 덮치듯 가속
+    const rush = dist > 45 ? 1.9 : dist > 25 ? 1.3 : dist < 10 ? 1.35 : 1;
+    const sp = dist > reach * 0.8 ? e.speed * rush : 0;
+    // 지그재그로 흔들리며 다가옴 (가까울수록 곧장)
+    const wob = Math.sin(G.time * 2.2 + e.phase) * 0.35 * Math.min(1, dist / 15);
     m.position.x += (vx - vz * wob) * sp * dt; m.position.z += (vz + vx * wob) * sp * dt;
     const hover = Math.sin(G.time * 3 + e.phase) * 0.12 + 0.15;
     m.position.y = heightAt(m.position.x, m.position.z) + hover;
