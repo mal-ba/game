@@ -1,4 +1,8 @@
-https://game012139.netlify.app/ 게임 플레이 링크# MOMO: 산 속의 18 웨이브
+https://game012139.netlify.app/ 
+https://game-2xj4.onrender.com
+게임 플레이 링크
+
+# MOMO: 산 속의 18 웨이브
 
 Three.js 1인칭 웨이브 슈터. 넓은 산악 지형에서 AK-47로 18 웨이브의 모모 귀신을 처치.
 
