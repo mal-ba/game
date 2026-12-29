@@ -1,10 +1,11 @@
-"""Momo GLB 경량화: 받침대 제거 + 정점 클러스터링 디시메이션.
-usage: python3 tools/decimate_momo.py models/momo.glb models/momo_lod.glb [cell]"""
+"""GLB 정점 클러스터링 디시메이션 (Momo는 받침대 제거).
+usage: python3 tools/decimate_momo.py in.glb out.glb [cell] [--keep-base]"""
 import json, struct, sys
 import numpy as np
 
 src, dst = sys.argv[1], sys.argv[2]
 cell = float(sys.argv[3]) if len(sys.argv) > 3 else 0.012
+keep_base = '--keep-base' in sys.argv
 b = open(src, 'rb').read()
 jl = struct.unpack('<I', b[12:16])[0]
 j = json.loads(b[20:20 + jl])
@@ -22,7 +23,8 @@ P = acc(prim['attributes']['POSITION']).astype(np.float64)
 I = acc(prim['indices']).astype(np.int64).reshape(-1, 3)
 
 # 받침대(바닥 원판) 제거: 세 정점 모두 y < -0.78 인 삼각형
-I = I[~(P[I][:, :, 1] < -0.78).all(axis=1)]
+if not keep_base:
+    I = I[~(P[I][:, :, 1] < -0.78).all(axis=1)]
 
 q = np.floor(P / cell).astype(np.int64)
 _, inv = np.unique(q, axis=0, return_inverse=True)

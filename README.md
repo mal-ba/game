@@ -38,7 +38,9 @@ python3 -m http.server 8000
 
 ## 파일
 - `models/ak47.glb` 플레이어 총 (원본)
-- `models/momo.glb` 원본, `models/momo_lod.glb` 게임용 경량 버전 (`tools/decimate_momo.py`로 생성: 받침대 제거, 30만→8만 폴리)
+- `models/momo.glb` 원본, `models/momo_lod.glb` 게임용 경량 버전 (`tools/decimate.py`로 생성: 받침대 제거, 30만→8만 폴리)
 - `models/momo_low.glb` 그래픽 낮음/중간용 초경량 버전 (1.7만 폴리)
 - `settings.js` 설정·저장, `input.js` 키보드/마우스·게임패드·터치 통합 입력, `menu.js` 메뉴·설정 UI
+- `models/pines_hi|lo.glb` 소나무 군락 (원본 108만 → 5천 / 1.4천 폴리), `models/mossy_hi|lo.glb` 바닥 이끼 바위 (47만 → 3천 / 570), `models/sentinels_hi|lo.glb` 산 바위 첨탑 (20만 → 3천 / 780). 가까우면 hi, 멀면 lo, 안개 너머는 그리지 않음
+- `models/source/` 원본 GLB. 재생성: `python3 tools/decimate.py <원본> <중간> <cell> --keep-base` 후 `node tools/simplify.mjs <중간> <출력> <삼각형 수> 0.0001` (meshoptimizer 필요)
 - `vendor/` three.js r170

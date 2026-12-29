@@ -122,60 +122,113 @@ scene.add(moon);
   scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })));
 }
 
-// 나무 / 바위 (인스턴싱) + 충돌 그리드
+// ── 지형 소품: 나무 군락(pines), 산 바위(sentinels), 바닥 바위(mossy) + 충돌 그리드 ──
 const treeGrid = new Map();
-let treesIM, treesTotal = 0, rocksIM;
-const gridKey = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
-{
-  const parts = [];
-  const trunk = new THREE.CylinderGeometry(0.18, 0.28, 2.2, 6); trunk.translate(0, 1.1, 0); parts.push([trunk, 0x3a2a1c]);
-  [[2.2, 3.2, 2.0], [1.75, 2.8, 3.6], [1.25, 2.4, 5.0], [0.7, 1.8, 6.2]].forEach(([r, h, y]) => {
-    const k = new THREE.ConeGeometry(r, h, 7); k.translate(0, y + h / 2 - 0.4, 0); parts.push([k, 0x17301f]);
-  });
-  const geos = parts.map(([geo, hex]) => {
-    const n = geo.toNonIndexed(); const cc = new THREE.Color(hex); const arr = new Float32Array(n.attributes.position.count * 3);
-    for (let i = 0; i < arr.length; i += 3) { const s = 0.85 + Math.random() * 0.3; arr[i] = cc.r * s; arr[i + 1] = cc.g * s; arr[i + 2] = cc.b * s; }
-    n.setAttribute('color', new THREE.BufferAttribute(arr, 3)); return n;
-  });
-  const merged = mergeGeos(geos);
-  const N = 2600;
-  const im = new THREE.InstancedMesh(merged, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), N);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-  let n = 0;
-  for (let tries = 0; n < N && tries < 20000; tries++) {
-    const a = Math.random() * Math.PI * 2, r = 14 + Math.sqrt(Math.random()) * 470;
-    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
-    if (h > 125) continue;
-    const sl = Math.abs(heightAt(x + 2, z) - heightAt(x - 2, z)) + Math.abs(heightAt(x, z + 2) - heightAt(x, z - 2));
-    if (sl > 3.4) continue;
-    if (fbm(x * 0.02, z * 0.02, 2) < -0.25 && r < 200) continue; // 군데군데 공터
-    const sc = 0.8 + Math.random() * 1.1;
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28);
-    m.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc * (0.85 + Math.random() * 0.4), sc));
-    im.setMatrixAt(n++, m);
-    const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: 0.35 * sc + 0.3, i: n - 1, t: 1 });
-  }
-  im.count = n; scene.add(im); treesIM = im; treesTotal = n;
-
-  const rockG = new THREE.IcosahedronGeometry(1, 0);
-  const rocks = new THREE.InstancedMesh(rockG, new THREE.MeshLambertMaterial({ color: 0x55565a, flatShading: true }), 500);
-  for (let i = 0; i < 500; i++) {
-    const a = Math.random() * 6.28, r = 10 + Math.random() * 450, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    const sc = 0.3 + Math.random() ** 3 * 2.4;
-    q.setFromEuler(new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3));
-    m.compose(p.set(x, heightAt(x, z) + sc * 0.2, z), q, s.set(sc * (1 + Math.random()), sc * 0.7, sc));
-    rocks.setMatrixAt(i, m);
-    if (sc > 1.2) { const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: sc * 1.1, i, t: 0 }); }
-  }
-  scene.add(rocks); rocksIM = rocks;
+const GRID = 8;
+const gridKey = (x, z) => `${Math.floor(x / GRID)},${Math.floor(z / GRID)}`;
+function addCollider(c) {
+  for (let gx = Math.floor((c.x - c.r) / GRID); gx <= Math.floor((c.x + c.r) / GRID); gx++)
+    for (let gz = Math.floor((c.z - c.r) / GRID); gz <= Math.floor((c.z + c.r) / GRID); gz++) {
+      const k = `${gx},${gz}`; if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push(c);
+    }
 }
-function mergeGeos(list) {
-  let total = 0; list.forEach(g => total += g.attributes.position.count);
-  const P = new Float32Array(total * 3), C = new Float32Array(total * 3); let o = 0;
-  list.forEach(g => { P.set(g.attributes.position.array, o); C.set(g.attributes.color.array, o); o += g.attributes.position.array.length; });
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(P, 3)); out.setAttribute('color', new THREE.BufferAttribute(C, 3));
-  out.computeVertexNormals(); return out;
+// near: 이 거리 안은 고품질 모델, 밖은 저폴리 모델 / frac: 그래픽 품질별 개수 비율 키
+const PROPS = {
+  pines: { list: [], near: 75, frac: 'trees', active: 0 },
+  mossy: { list: [], near: 50, frac: 'rocks', active: 0 },
+  sentinels: { list: [], near: 170, frac: null, active: 0 },
+};
+{
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const slope = (x, z, d = 2) => Math.abs(heightAt(x + d, z) - heightAt(x - d, z)) + Math.abs(heightAt(x, z + d) - heightAt(x, z - d));
+  const put = (type, x, y, z, sc, sy, collR) => {
+    const it = { x, z, sc, m: new THREE.Matrix4() };
+    q.setFromAxisAngle(up, Math.random() * Math.PI * 2);
+    it.m.compose(p.set(x, y, z), q, sv.set(sc, sc * sy, sc));
+    const P = PROPS[type]; it.i = P.list.length; P.list.push(it);
+    if (collR) addCollider({ x, z, r: collR, type, i: it.i });
+  };
+  // 나무 군락: 한 인스턴스에 소나무 3~4그루
+  for (let tries = 0, n = 0; n < 1100 && tries < 12000; tries++) {
+    const a = Math.random() * Math.PI * 2, r = 16 + Math.sqrt(Math.random()) * 470;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
+    if (h > 125 || slope(x, z) > 3.4) continue;
+    if (fbm(x * 0.02, z * 0.02, 2) < -0.25 && r < 200) continue; // 군데군데 공터
+    const sc = 6 + Math.random() * 3.5;
+    put('pines', x, h - 0.3, z, sc, 0.85 + Math.random() * 0.35, 0.24 * sc); n++; // 군락 안쪽으로 못 들어가게
+  }
+  // 바닥 바위: 플레이 구역 전체에 흩뿌림
+  for (let tries = 0, n = 0; n < 550 && tries < 7000; tries++) {
+    const a = Math.random() * Math.PI * 2, r = 8 + Math.sqrt(Math.random()) * 330;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (slope(x, z) > 4) continue;
+    const sc = 1.4 + Math.random() ** 2 * 3.2;
+    put('mossy', x, heightAt(x, z) - 0.12 * sc, z, sc, 0.8 + Math.random() * 0.4, 0.5 * sc); n++;
+  }
+  // 산 바위: 산비탈과 능선에 우뚝 선 바위 무더기
+  for (let tries = 0, n = 0; n < 120 && tries < 6000; tries++) {
+    const a = Math.random() * Math.PI * 2, r = 150 + Math.random() * 320;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = heightAt(x, z);
+    if (h < 22) continue;
+    const sc = 8 + Math.random() * 14;
+    put('sentinels', x, h - 0.15 * sc, z, sc, 0.8 + Math.random() * 0.6, r < CFG.arenaR + 30 ? 0.42 * sc : 0); n++;
+  }
+}
+const isColliderActive = c => c.i < PROPS[c.type].active;
+
+// 모델이 형상만 있어서 정점 색을 직접 칠함
+function colorize(geo, fn) {
+  geo.computeVertexNormals();
+  const P = geo.attributes.position, N = geo.attributes.normal, C = new Float32Array(P.count * 3), c = new THREE.Color();
+  geo.computeBoundingBox(); const H = geo.boundingBox.max.y;
+  for (let i = 0; i < P.count; i++) {
+    fn(c, P.getX(i), P.getY(i), P.getZ(i), N.getY(i), H);
+    C[i * 3] = c.r; C[i * 3 + 1] = c.g; C[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(C, 3));
+  return geo;
+}
+const COL = {
+  pineDark: new THREE.Color(0x10221a), pineMid: new THREE.Color(0x24432c), frost: new THREE.Color(0x5d7366), trunk: new THREE.Color(0x3a2a1c),
+  rock: new THREE.Color(0x85867f), rockDark: new THREE.Color(0x4f504c), moss: new THREE.Color(0x4f7434), stone: new THREE.Color(0x77736b), stoneTop: new THREE.Color(0xa29f96),
+};
+const tint = (x, y, z, f = 9) => 0.82 + 0.36 * (vnoise(x * f + y * 3.1, z * f - y * 2.3) * 0.5 + 0.5);
+const PAINT = {
+  pines: (c, x, y, z, ny, H) => {
+    if (y < H * 0.05) { c.copy(COL.trunk); return; }
+    c.copy(COL.pineDark).lerp(COL.pineMid, Math.min(1, y / H * 1.3)).lerp(COL.frost, smooth(0.45, 0.95, ny) * 0.35).multiplyScalar(tint(x, y, z));
+  },
+  mossy: (c, x, y, z, ny) => {
+    c.copy(COL.rockDark).lerp(COL.rock, smooth(-0.6, 0.2, ny)).lerp(COL.moss, smooth(0.4, 0.85, ny) * (0.6 + 0.4 * vnoise(x * 6, z * 6))).multiplyScalar(tint(x, y, z, 5));
+  },
+  sentinels: (c, x, y, z, ny, H) => {
+    c.copy(COL.rockDark).lerp(COL.stone, smooth(0, 0.35, y / H)).lerp(COL.stoneTop, smooth(0.5, 0.9, ny) * 0.8).multiplyScalar(tint(x, y, z, 4));
+  },
+};
+function buildProps(geos) {
+  for (const [type, P] of Object.entries(PROPS)) {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: type === 'pines' ? THREE.DoubleSide : THREE.FrontSide });
+    for (const lod of ['hi', 'lo']) {
+      const im = new THREE.InstancedMesh(colorize(geos[type][lod], PAINT[type]), mat, P.list.length);
+      im.frustumCulled = false; im.count = 0; scene.add(im); P[lod] = im;
+    }
+  }
+}
+let propsT = 0;
+function updateProps(force) {
+  propsT -= 1; if (propsT > 0 && !force) return; propsT = 12; // 약 12프레임마다 LOD 재분류
+  const cx = camera.position.x, cz = camera.position.z;
+  const far = 2.7 / scene.fog.density, far2 = far * far; // 이 너머는 안개에 완전히 묻혀 안 보임
+  for (const P of Object.values(PROPS)) {
+    if (!P.hi) continue;
+    let h = 0, l = 0; const n2 = P.near * P.near;
+    for (let i = 0; i < P.active; i++) {
+      const it = P.list[i], dx = it.x - cx, dz = it.z - cz, d2 = dx * dx + dz * dz, rr = it.sc * 1.2;
+      if (d2 > far2 + 2 * far * rr + rr * rr) continue;
+      if (d2 < n2) P.hi.setMatrixAt(h++, it.m); else P.lo.setMatrixAt(l++, it.m);
+    }
+    P.hi.count = h; P.lo.count = l; P.hi.instanceMatrix.needsUpdate = true; P.lo.instanceMatrix.needsUpdate = true;
+  }
 }
 
 // 안개 입자 (분위기)
@@ -251,7 +304,7 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 3 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 9 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 const gunRoot = new THREE.Group(); camera.add(gunRoot);
@@ -260,7 +313,13 @@ const muzzle = new THREE.Object3D();
 let flash, flashLight;
 
 async function loadAssets() {
-  const [ak, momo, momoLow] = await Promise.all([loadGLB('models/ak47.glb'), loadGLB('models/momo_lod.glb'), loadGLB('models/momo_low.glb')]);
+  const names = ['ak47', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb`)));
+  const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
+  const [ak, momo, momoLow] = loaded;
+  buildProps({
+    pines: { hi: G2.pines_hi, lo: G2.pines_lo }, mossy: { hi: G2.mossy_hi, lo: G2.mossy_lo }, sentinels: { hi: G2.sentinels_hi, lo: G2.sentinels_lo },
+  });
   // AK: 원본은 총구가 -X, 위가 +Y. 나무 부분에 색 입히기
   let akMesh; ak.scene.traverse(o => { if (o.isMesh) akMesh = o; });
   const g = akMesh.geometry; g.computeVertexNormals();
@@ -570,8 +629,8 @@ function applyGraphics() {
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
   renderer.setSize(innerWidth, innerHeight);
   scene.fog.density = q.fog;
-  if (treesIM) treesIM.count = Math.floor(treesTotal * q.trees);
-  if (rocksIM) rocksIM.count = Math.floor(500 * q.rocks);
+  for (const P of Object.values(PROPS)) P.active = P.frac ? Math.floor(P.list.length * q[P.frac]) : P.list.length;
+  updateProps(true);
   mist.visible = q.mist;
   if (momoGeoHi) momoGeo = q.lowModel ? momoGeoLow : momoGeoHi;
   ui.fps.classList.toggle('hidden', !settings.showFps);
@@ -670,7 +729,7 @@ function updatePlayer(dt) {
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
     const list = treeGrid.get(`${gx + i},${gz + j}`); if (!list) continue;
     for (const t of list) {
-      if (t.i >= (t.t ? treesIM.count : rocksIM.count)) continue;
+      if (!isColliderActive(t)) continue;
       const dx = player.pos.x - t.x, dz = player.pos.z - t.z, d = Math.hypot(dx, dz), min = t.r + 0.4;
       if (d < min && d > 0.001) { player.pos.x = t.x + dx / d * min; player.pos.z = t.z + dz / d * min; }
     }
@@ -904,6 +963,7 @@ function frame() {
     if (menuMomo) menuMomo.rotation.y = Math.atan2(camera.position.x, camera.position.z);
   }
   gunRoot.visible = mode === 'play';
+  updateProps();
   updateFx(dt);
   renderer.render(scene, camera);
 }
@@ -940,4 +1000,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
+window.__game = { get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
