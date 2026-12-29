@@ -2,10 +2,11 @@
 const KEY = 'momo18.settings.v1';
 
 export const DIFFICULTY = {
-  easy:      { label: '쉬움',  hp: 0.7, speed: 0.85, dmg: 0.6, ammo: 1.5, desc: '귀신 체력·속도·공격력 낮음, 탄약 넉넉' },
-  normal:    { label: '보통',  hp: 1.0, speed: 1.0,  dmg: 1.0, ammo: 1.0, desc: '기본 밸런스' },
-  hard:      { label: '어려움', hp: 1.3, speed: 1.1,  dmg: 1.4, ammo: 0.8, desc: '귀신 강화, 탄약 부족' },
-  nightmare: { label: '악몽',  hp: 1.6, speed: 1.2,  dmg: 2.0, ammo: 0.6, desc: '한 번 실수하면 끝' },
+  // sta: 스태미나 회복 속도 배율, staDelay: 회복 시작까지 대기(초)
+  easy:      { label: '쉬움',  hp: 0.7, speed: 0.85, dmg: 0.6, ammo: 1.5, sta: 1.2,  staDelay: 0.6, desc: '귀신 약함, 탄약 넉넉, 스태미나 빨리 참' },
+  normal:    { label: '보통',  hp: 1.0, speed: 1.0,  dmg: 1.0, ammo: 1.0, sta: 1.0,  staDelay: 0.8, desc: '기본 밸런스' },
+  hard:      { label: '어려움', hp: 1.3, speed: 1.1,  dmg: 1.4, ammo: 0.8, sta: 0.7,  staDelay: 1.2, desc: '귀신 강화, 탄약 부족, 스태미나 느리게 참' },
+  nightmare: { label: '악몽',  hp: 1.6, speed: 1.2,  dmg: 2.0, ammo: 0.6, sta: 0.45, staDelay: 1.8, desc: '한 번 실수하면 끝, 스태미나 아주 느림' },
 };
 
 export const QUALITY = {

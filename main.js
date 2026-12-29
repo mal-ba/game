@@ -304,7 +304,7 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 9 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 10 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 const gunRoot = new THREE.Group(); camera.add(gunRoot);
@@ -313,10 +313,11 @@ const muzzle = new THREE.Object3D();
 let flash, flashLight;
 
 async function loadAssets() {
-  const names = ['ak47', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=5`)));
+  const names = ['ak47', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=6`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
-  const [ak, momo, momoLow] = loaded;
+  const [ak, , momo, momoLow] = loaded;
+  magGeo = G2.magazine; magGeo.computeVertexNormals(); magGeo.center();
   buildProps({
     pines: { hi: G2.pines_hi, lo: G2.pines_lo }, mossy: { hi: G2.mossy_hi, lo: G2.mossy_lo }, sentinels: { hi: G2.sentinels_hi, lo: G2.sentinels_lo },
   });
@@ -520,16 +521,17 @@ function killEnemy(e, head) {
   sfx.die(e.mesh.position);
   // 드롭
   const r = Math.random();
-  if (e.boss) { dropPickup(e.mesh.position, 'ammo', 120); dropPickup(e.mesh.position.clone().add(new THREE.Vector3(1.5, 0, 0)), 'hp', 50); }
+  // 체력 회복 아이템은 없음. 탄창만 떨어짐
+  if (e.boss) { dropPickup(e.mesh.position, 'ammo', 60); dropPickup(e.mesh.position.clone().add(new THREE.Vector3(1.5, 0, 0)), 'ammo', 60); }
   else if (r < 0.55) dropPickup(e.mesh.position, 'ammo', Math.round((15 + G.wave * 3) * D().ammo));
-  else if (r < 0.67) dropPickup(e.mesh.position, 'hp', 25);
 }
 
-const boxGeo = new THREE.BoxGeometry(0.6, 0.45, 0.6);
+// 탄창 픽업: 반투명 탄창 모델, 어두운 숲에서도 보이게 은은히 빛남
+let magGeo = new THREE.BoxGeometry(0.2, 0.55, 0.1);
+const magMat = new THREE.MeshStandardMaterial({ color: 0xffc860, emissive: 0x7a4a08, emissiveIntensity: 1.2, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.78, depthWrite: false });
 function dropPickup(pos, type, amount) {
-  const mesh = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({
-    color: type === 'ammo' ? 0xddaa22 : 0x33cc55, emissive: type === 'ammo' ? 0x664400 : 0x0a5520, roughness: 0.5,
-  }));
+  const mesh = new THREE.Mesh(magGeo, magMat);
+  mesh.scale.setScalar(0.32); mesh.rotation.z = 0.25;
   mesh.position.set(pos.x, heightAt(pos.x, pos.z) + 0.6, pos.z);
   scene.add(mesh); pickups.push({ mesh, type, amount, life: 40 });
 }
@@ -698,9 +700,9 @@ function updatePlayer(dt) {
 
   // 스태미나
   const sprinting = input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
-  if (sprinting) { G.sta -= CFG.sprintDrain * dt; G.staCd = CFG.staDelay; }
+  if (sprinting) { G.sta -= CFG.sprintDrain * dt; G.staCd = D().staDelay; }
   else if (G.staCd > 0) G.staCd -= dt;
-  else G.sta += CFG.staRegen * dt;
+  else G.sta += CFG.staRegen * D().sta * dt; // 난이도가 높을수록 느리게 회복
   if (G.sta <= 0) { G.sta = 0; G.exhausted = true; }
   if (G.exhausted && G.sta >= CFG.exhaustedUntil) G.exhausted = false;
   G.sta = Math.min(CFG.stamina, G.sta);
@@ -713,7 +715,7 @@ function updatePlayer(dt) {
   player.vel.z += (wish.z * speed - player.vel.z) * Math.min(1, accel * dt);
 
   if (input.jump && player.onGround && G.sta >= CFG.jumpCost && !G.exhausted) {
-    player.vel.y = CFG.jumpV; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = CFG.staDelay;
+    player.vel.y = CFG.jumpV; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = D().staDelay;
   }
   player.vel.y -= CFG.gravity * dt;
 
@@ -872,11 +874,10 @@ function updatePickups(dt) {
     const d = Math.hypot(p.mesh.position.x - player.pos.x, p.mesh.position.z - player.pos.z);
     if (d < 1.8 || p.life <= 0) {
       if (d < 1.8) {
-        if (p.type === 'ammo') { G.reserve = Math.min(CFG.reserveMax, G.reserve + p.amount); banner(`<small>+${p.amount} 탄약</small>`, 1); }
-        else { G.hp = Math.min(CFG.playerHP, G.hp + p.amount); banner(`<small>+${p.amount} 체력</small>`, 1); }
+        G.reserve = Math.min(CFG.reserveMax, G.reserve + p.amount); banner(`<small>+${p.amount} 탄약</small>`, 1);
         sfx.pickup();
       }
-      scene.remove(p.mesh); p.mesh.material.dispose(); pickups.splice(i, 1);
+      scene.remove(p.mesh); pickups.splice(i, 1);
     }
   }
 }
@@ -888,10 +889,10 @@ function updateWaves(dt) {
   } else if (G.state === 'fight') {
     if (G.toSpawn <= 0 && enemies.length === 0) {
       if (G.wave >= CFG.waves) { endGame(true); return; }
-      const ammo = Math.round((50 + G.wave * 6) * D().ammo), hp = 20;
-      G.reserve = Math.min(CFG.reserveMax, G.reserve + ammo); G.hp = Math.min(CFG.playerHP, G.hp + hp);
+      const ammo = Math.round((50 + G.wave * 6) * D().ammo);
+      G.reserve = Math.min(CFG.reserveMax, G.reserve + ammo);
       G.score += 250 * G.wave;
-      banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} 탄약 · +${hp} 체력</small>`, 2.5);
+      banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} 탄약</small>`, 2.5);
       setTimeout(() => { if (!G.over && G.state === 'cleared') nextWave(); }, 2600);
       G.state = 'cleared';
     }
