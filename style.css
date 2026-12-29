@@ -200,11 +200,11 @@ button { font-family: inherit; }
 .slot .am.low { color: #f66; }
 @media (pointer: coarse) {
   #ammo { display: none; } /* 휴대폰: 탄약은 무기 슬롯에 표시 */
-  #weapons { right: auto; left: 16px; top: 112px; bottom: auto; text-align: left; }
+  #weapons { right: 16px; left: auto; top: 44px; bottom: auto; text-align: right; } /* 휴대폰: 오른쪽 위 (점수 아래) */
   .slot i { display: none; }
   .slot .am { font-size: 12px; color: #eee; }
   #slot-state { display: none; }
-  .slots { justify-content: flex-start; gap: 6px; }
+  .slots { justify-content: flex-end; gap: 6px; }
   .slot { width: 96px; padding: 4px 6px; }
   .slot img { height: 26px; }
   .slot .nm { font-size: 11px; } .slot .am { font-size: 10px; }
