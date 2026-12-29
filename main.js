@@ -445,7 +445,7 @@ const ui = {
   hud: $('hud'), loading: $('loading'), fps: $('fps'),
   wave: $('wave'), enemies: $('enemies'), banner: $('banner'), hp: $('hpfill'), hpt: $('hptext'), st: $('stfill'), stt: $('sttext'),
   mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), compass: $('compass'), vig: $('vignette'),
-  hit: $('hitmarker'), cross: $('crosshair'),
+  hit: $('hitmarker'), cross: $('crosshair'), touchEl: $('touch'),
   slotGun: $('slot-gun'), slotKat: $('slot-katana'), slotAmmo: $('slot-ammo'), keyGun: $('key-gun'), keyKat: $('key-katana'), slotState: $('slot-state'),
 };
 
@@ -454,11 +454,25 @@ const player = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pit
 const enemies = [], pickups = [];
 
 const D = () => DIFFICULTY[G?.diff || settings.difficulty];
+// 샌드박스: G.sandbox면 settings.sandbox 값을 실시간으로 읽음 (게임 중 일시정지 → 샌드박스 조정으로 바로 바뀜)
+const SBX = () => (G?.sandbox ? settings.sandbox : null);
+function pstat() {
+  const s = SBX();
+  return s ? { hp: s.playerHP, sta: s.stamina, gun: s.gunDmg, kat: s.katanaDmg, speed: s.moveSpeed, jump: s.jump }
+    : { hp: CFG.playerHP, sta: CFG.stamina, gun: CFG.dmg, kat: KATANA.dmg, speed: 1, jump: 1 };
+}
+const totalWaves = () => (SBX() ? Math.round(SBX().waves) : CFG.waves);
+function bossCfg(kind) {
+  const s = SBX();
+  if (!s) return kind === 'final' ? CFG.bossFinal : CFG.bossMid;
+  return kind === 'final' ? { size: s.midSize * s.finalSize, hp: s.finalHp, dmg: s.finalDmg, speed: s.finalSpeed }
+    : { size: s.midSize, hp: s.midHp, dmg: s.midDmg, speed: s.midSpeed };
+}
 function clearWorld() {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
 }
-function newGame() {
+function newGame(sandbox = false) {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
   G = {
@@ -467,8 +481,10 @@ function newGame() {
     mag: CFG.magSize, reserve: Math.round(CFG.startReserve * DIFFICULTY[settings.difficulty].ammo), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
-    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false,
+    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0,
   };
+  G.hp = pstat().hp; G.sta = pstat().sta;
+  if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
   player.pos.set(0, heightAt(0, 0), 0); player.vel.set(0, 0, 0); player.yaw = 0; player.pitch = 0;
   nextWave();
 }
@@ -487,23 +503,30 @@ function nextWave() {
   G.wave++;
   G.stats = waveStats(G.wave);
   const d = D(); G.stats.hp = Math.round(G.stats.hp * d.hp); G.stats.speed *= d.speed; G.stats.dmg *= d.dmg;
-  G.toSpawn = G.stats.count + (G.stats.boss ? 1 : 0);
+  const s = G.stats, sb = SBX();
+  // 일반 귀신 값 (n*) / 보스는 배율 적용 전 웨이브 값(hp, dmg, speed)에 보스 배율을 곱함
+  s.nHp = Math.max(1, Math.round(s.hp * (sb ? sb.hp : 1))); s.nDmg = s.dmg * (sb ? sb.dmg : 1); s.nSpeed = s.speed * (sb ? sb.speed : 1);
+  if (sb) {
+    s.count = Math.max(1, Math.round(s.count * sb.count)); s.maxAlive = Math.max(s.maxAlive, Math.min(60, Math.ceil(s.maxAlive * sb.count)));
+    s.boss = G.wave === totalWaves() && sb.finalBoss ? 'final' : sb.midEvery > 0 && G.wave % Math.round(sb.midEvery) === 0 ? 'mid' : false;
+  }
+  G.bossLeft = s.boss ? (sb ? Math.round(sb.bossCount) : 1) : 0;
+  G.toSpawn = s.count + G.bossLeft;
   G.state = 'intermission';
-  G.timer = G.wave === 1 ? 3 : 7;
-  const s = G.stats;
+  G.timer = sb ? (G.wave === 1 ? Math.min(3, sb.breakTime) : sb.breakTime) : G.wave === 1 ? 3 : 7;
   const bossMsg = s.boss === 'final' ? '⚠ 최종보스 · 할로우 매트론' : s.boss ? '⚠ 중간보스 · 할로우 매트론' : '';
-  banner(`WAVE ${G.wave}${bossMsg ? `<br><small>${bossMsg}</small>` : ''}<br><small>귀신 ${s.count}마리 · 체력 ${s.hp} · 속도 ${s.speed.toFixed(1)}</small>`, 4);
+  banner(`WAVE ${G.wave}${bossMsg ? `<br><small>${bossMsg}</small>` : ''}<br><small>귀신 ${s.count}마리 · 체력 ${s.nHp} · 속도 ${s.nSpeed.toFixed(1)}</small>`, 4);
   sfx.wave();
   speak(s.boss === 'final' ? `마지막 웨이브. 할로우 매트론이 깨어난다` : s.boss ? `웨이브 ${G.wave}. 할로우 매트론이 나타난다` : `웨이브 ${G.wave}`);
 }
 
 function spawnEnemy(boss = false) {
-  const s = G.stats, B = boss === 'final' ? CFG.bossFinal : boss ? CFG.bossMid : null;
+  const s = G.stats, B = boss ? bossCfg(boss) : null;
   const mat = B
     ? new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(1.7, 1.7, 1.7), roughness: 0.9, metalness: 0, emissive: 0x000000, transparent: true, opacity: 1 }) // 밤에도 보이게 밝게
     : new THREE.MeshStandardMaterial({ color: 0xc9cbc6, roughness: 0.85, metalness: 0, emissive: 0x000000, transparent: true, opacity: 1 });
   const mesh = new THREE.Mesh(B ? matronGeo : momoGeo, mat);
-  const scale = B ? CFG.normalScale * B.size : 1.15 + Math.random() * 0.15;
+  const scale = B ? CFG.normalScale * B.size : (1.15 + Math.random() * 0.15) * (SBX()?.size ?? 1);
   mesh.scale.setScalar(scale);
   if (B) { // 가슴의 눈이 어둠 속에서 빛남
     const eye = new THREE.Sprite(new THREE.SpriteMaterial({ map: eyeTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
@@ -517,11 +540,11 @@ function spawnEnemy(boss = false) {
   }
   mesh.position.set(x, heightAt(x, z), z);
   scene.add(mesh);
-  const hp = Math.round(B ? s.hp * B.hp : s.hp);
+  const hp = Math.max(1, Math.round(B ? s.hp * B.hp : s.nHp));
   const e = {
     mesh, mat, boss, scale, hp, maxHp: hp, hb: B ? HITBOX_MATRON : HITBOX,
-    speed: (B ? s.speed * B.speed : s.speed) * (0.9 + Math.random() * 0.2),
-    dmg: B ? s.dmg * B.dmg : s.dmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
+    speed: (B ? s.speed * B.speed : s.nSpeed) * (0.9 + Math.random() * 0.2),
+    dmg: B ? s.dmg * B.dmg : s.nDmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
     blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, stun: 0, backoff: 0,
   };
   enemies.push(e);
@@ -564,7 +587,7 @@ function terrainHit(ro, rd, maxD) {
 function shoot() {
   if (G.reloading > 0) return;
   if (G.mag <= 0) { sfx.empty(); G.fireCd = 0.25; if (G.reserve > 0) startReload(); return; }
-  G.mag--; G.shots++; G.fireCd = CFG.fireInterval; rumble(0.15, 0.35, 50);
+  if (!SBX()?.infAmmo) G.mag--; G.shots++; G.fireCd = CFG.fireInterval; rumble(0.15, 0.35, 50);
   sfx.shot();
   flash.visible = true; flash.material.rotation = Math.random() * 6.28; flash.userData.t = 0.04; flashLight.intensity = 25;
   G.recoil = Math.min(G.recoil + 1, 6);
@@ -590,7 +613,7 @@ function shoot() {
   addTracer(muzzle.getWorldPosition(new THREE.Vector3()), end);
   if (bestE) {
     G.hits++;
-    const d = CFG.dmg * (bestHead ? CFG.headMul : 1) * (best > 120 ? 0.7 : 1);
+    const d = pstat().gun * (bestHead ? CFG.headMul : 1) * (best > 120 ? 0.7 : 1);
     bestE.hp -= d; bestE.flash = 0.08;
     burst(end, bestHead ? 0xff2222 : 0x881111, bestHead ? 10 : 6);
     hitMarker(bestHead); sfx.hit(bestHead);
@@ -631,6 +654,7 @@ function startReload() {
 }
 
 function hurt(dmg) {
+  if (SBX()?.god) { G.hurtFlash = 0.25; return; } // 무적: 맞은 표시만
   G.hp -= dmg; G.hurtFlash = 1; G.shake = 0.35; sfx.hurt(); rumble(0.9, 0.6, 220);
   if (G.hp <= 0) { G.hp = 0; endGame(false); }
 }
@@ -644,7 +668,7 @@ function endGame(win) {
   speak(win ? '생존 성공. 해가 뜬다' : '사망'); setMusicMode('menu');
   $('overtitle').style.color = win ? '#4e6' : '#c11';
   const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
-  $('overstats').innerHTML = `도달 웨이브 <b>${G.wave} / ${CFG.waves}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
+  $('overstats').innerHTML = `${G.sandbox ? '<small>샌드박스</small><br>' : ''}도달 웨이브 <b>${G.wave} / ${totalWaves()}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
     생존 시간 <b>${Math.floor(G.time / 60)}분 ${Math.floor(G.time % 60)}초</b><br>점수 <b>${Math.floor(G.score)}</b>`;
 }
 
@@ -677,12 +701,15 @@ function resumeGame() {
   menu.hideAll(); G.paused = false; clearInput(); inputGrace = 0.3;
   showTouch(IS_TOUCH); lock();
 }
-function startGame() {
+let lastSandbox = false;
+function startGame(sandbox = false) {
+  lastSandbox = sandbox;
+  $('p-sandbox').classList.toggle('hidden', !sandbox);
   AC?.resume(); startWind(); initMusic(AC); setMusicMode('calm'); stopSpeech();
   if (menuMomo) scene.remove(menuMomo);
   applyGraphics();
   clearInput(); resetToggles();
-  newGame(); mode = 'play'; inputGrace = 0.3;
+  newGame(sandbox); mode = 'play'; inputGrace = 0.3;
   menu.hideAll(); ui.hud.classList.remove('hidden'); showTouch(IS_TOUCH);
   if (IS_TOUCH) document.documentElement.requestFullscreen?.().catch(() => {});
   lock();
@@ -696,13 +723,15 @@ function toMainMenu() {
 }
 $('m-start').onclick = () => menu.show('setup');
 $('m-settings').onclick = () => menu.openSettings();
+$('m-sandbox').onclick = () => menu.openSandbox(() => startGame(true));
+$('p-sandbox').onclick = () => menu.openSandbox();
 $('s-back').onclick = () => menu.back();
 $('s-settings').onclick = () => menu.openSettings();
-$('s-go').onclick = () => startGame();
+$('s-go').onclick = () => startGame(false);
 $('p-resume').onclick = () => resumeGame();
 $('p-settings').onclick = () => menu.openSettings();
 $('p-quit').onclick = () => toMainMenu();
-$('o-restart').onclick = () => startGame();
+$('o-restart').onclick = () => startGame(lastSandbox);
 $('o-menu').onclick = () => toMainMenu();
 menu.onBack('pause', () => { if (G && G.paused) { resumeGame(); } });
 menu.setOnChange(key => {
@@ -710,6 +739,10 @@ menu.setOnChange(key => {
   if (key === 'volume' && master) master.gain.value = settings.volume;
   if (key === 'music') setMusicVolume(settings.music);
   if (key === 'quality') menu.renderDevices();
+  // 샌드박스 조정을 게임 중에 바꾸면: 최대 체력·스태미나는 바로 가득 채움
+  if (G?.sandbox && key === 'sb.playerHP') G.hp = pstat().hp;
+  if (G?.sandbox && key === 'sb.stamina') G.sta = pstat().sta;
+  if (key === 'sb.fly') player.vel.set(0, 0, 0);
 });
 // 일시정지 화면에서 '설정'을 닫으면 일시정지로 돌아가도록 back()이 처리. 일시정지 자체를 닫으면 재개.
 
@@ -796,17 +829,40 @@ function updatePlayer(dt) {
   player.yaw += input.lookX; player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch + input.lookY));
   const wish = new THREE.Vector3().addScaledVector(fwd, input.moveY).addScaledVector(right, input.moveX);
   const moving = wish.lengthSq() > 0.01;
+  const sb = SBX(), ps = pstat();
+  if (sb && (input.sbGod || input.sbFly)) { // PC 단축키 G 무적 / F 날기
+    if (input.sbGod) { sb.god = !sb.god; toast(`무적 ${sb.god ? '켜짐' : '꺼짐'}`); }
+    if (input.sbFly) { sb.fly = !sb.fly; player.vel.set(0, 0, 0); toast(`날기 ${sb.fly ? '켜짐' : '꺼짐'}`); }
+    saveSettings();
+  }
+  const flying = !!sb?.fly;
 
   // 스태미나
-  const sprinting = input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
+  const sprinting = !flying && input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
   if (sprinting) { G.sta -= CFG.sprintDrain * dt; G.staCd = D().staDelay; }
   else if (G.staCd > 0) G.staCd -= dt;
   else G.sta += CFG.staRegen * D().sta * dt; // 난이도가 높을수록 느리게 회복
   if (G.sta <= 0) { G.sta = 0; G.exhausted = true; }
   if (G.exhausted && G.sta >= CFG.exhaustedUntil) G.exhausted = false;
-  G.sta = Math.min(CFG.stamina, G.sta);
+  G.sta = Math.min(ps.sta, G.sta);
+  if (sb?.infStamina) { G.sta = ps.sta; G.exhausted = false; }
 
-  let speed = (sprinting ? CFG.sprint : CFG.walk) * Math.min(1, wish.length());
+  if (flying) {
+    // 날기: 보는 방향(위아래 포함)으로 이동, 점프 = 위, Ctrl·C / 패드 B / 하강 버튼 = 아래. 중력·나무 충돌 없음
+    const fsp = sb.flySpeed * (input.sprint ? 2 : 1), cp = Math.cos(player.pitch);
+    const look = new THREE.Vector3(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp);
+    const w3 = look.multiplyScalar(input.moveY).addScaledVector(right, input.moveX);
+    w3.y += (input.jumpHeld ? 1 : 0) - (input.descend ? 1 : 0);
+    if (w3.lengthSq() > 1) w3.normalize();
+    player.vel.lerp(w3.multiplyScalar(fsp), Math.min(1, dt * 6));
+    player.pos.addScaledVector(player.vel, dt);
+    const rr = Math.hypot(player.pos.x, player.pos.z);
+    if (rr > CFG.arenaR) { player.pos.x *= CFG.arenaR / rr; player.pos.z *= CFG.arenaR / rr; }
+    const fh = heightAt(player.pos.x, player.pos.z);
+    player.pos.y = Math.min(fh + 300, Math.max(fh, player.pos.y));
+    player.onGround = player.pos.y - fh < 0.05;
+  } else {
+  let speed = (sprinting ? CFG.sprint : CFG.walk) * Math.min(1, wish.length()) * ps.speed;
   if (G.ads > 0.5) speed *= 0.6;
   if (G.exhausted) speed *= 0.75;
   const accel = player.onGround ? 12 : 3;
@@ -814,7 +870,7 @@ function updatePlayer(dt) {
   player.vel.z += (wish.z * speed - player.vel.z) * Math.min(1, accel * dt);
 
   if (input.jump && player.onGround && G.sta >= CFG.jumpCost && !G.exhausted) {
-    player.vel.y = CFG.jumpV; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = D().staDelay;
+    player.vel.y = CFG.jumpV * ps.jump; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = D().staDelay;
   }
   player.vel.y -= CFG.gravity * dt;
 
@@ -843,6 +899,7 @@ function updatePlayer(dt) {
   if (player.pos.y <= gh) { player.pos.y = gh; player.vel.y = 0; player.onGround = true; }
   else if (player.pos.y - gh > 0.3) player.onGround = false;
   else if (player.vel.y <= 0) { player.pos.y = gh; player.onGround = true; }
+  } // 날기 아님
 
   // 카메라
   const hs = Math.hypot(player.vel.x, player.vel.z);
@@ -925,7 +982,7 @@ function meleeHit() {
   }
   if (!best) return;
   const e = best; hitCenter(e, e.hb[1], _mt);
-  e.hp -= KATANA.dmg; e.flash = 0.12;
+  e.hp -= pstat().kat; e.flash = 0.12;
   if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
   burst(_mt, 0x881111, 10, 5);
   if (e.hp <= 0) killEnemy(e, false);
@@ -978,7 +1035,9 @@ function updateEnemies(dt) {
     G.spawnCd -= dt;
     const alive = enemies.filter(e => !e.dying).length;
     if (G.spawnCd <= 0 && alive < s.maxAlive) {
-      const bossNow = s.boss && G.toSpawn === Math.ceil((s.count + 1) / 2);
+      // 보스는 일반 귀신이 절반쯤 나온 뒤부터 등장
+      const bossNow = G.bossLeft > 0 && G.toSpawn - G.bossLeft <= Math.floor(s.count / 2) ? s.boss : false;
+      if (bossNow) G.bossLeft--;
       spawnEnemy(bossNow); G.toSpawn--; G.spawnCd = Math.max(0.35, 1.6 - G.wave * 0.07);
     }
   }
@@ -996,7 +1055,7 @@ function updateEnemies(dt) {
     const dx = pp.x - m.position.x, dz = pp.z - m.position.z, dist = Math.hypot(dx, dz);
     // 순간이동: 멀리 있으면 모든 웨이브에서, 7웨이브부터는 22m 밖이면
     e.blinkCd -= dt;
-    if (!e.boss && e.blinkCd <= 0 && (dist > 40 || (s.blink && dist > 22))) {
+    if (!e.boss && (SBX()?.teleport ?? true) && e.blinkCd <= 0 && (dist > 40 || (s.blink && dist > 22))) {
       const jump = Math.min(dist - 12, dist > 40 ? 14 + Math.random() * 10 : 8 + Math.random() * 6);
       m.position.x += dx / dist * jump + (Math.random() - .5) * 6; m.position.z += dz / dist * jump + (Math.random() - .5) * 6;
       e.fadeIn = 0; e.blinkCd = 4 + Math.random() * 6; sfx.whisper(m.position);
@@ -1069,7 +1128,7 @@ function updateWaves(dt) {
     if (G.timer <= 0) { G.state = 'fight'; G.spawnCd = 0; }
   } else if (G.state === 'fight') {
     if (G.toSpawn <= 0 && enemies.length === 0) {
-      if (G.wave >= CFG.waves) { endGame(true); return; }
+      if (G.wave >= totalWaves()) { endGame(true); return; }
       const ammo = Math.round((50 + G.wave * 6) * D().ammo);
       G.reserve = Math.min(CFG.reserveMax, G.reserve + ammo);
       G.score += 250 * G.wave;
@@ -1082,11 +1141,14 @@ function updateWaves(dt) {
 }
 
 function updateHUD(dt) {
-  ui.wave.textContent = `WAVE ${G.wave} / ${CFG.waves}`;
+  const sbx = SBX();
+  ui.wave.textContent = `WAVE ${G.wave} / ${totalWaves()}` + (sbx ? ` · 샌드박스${sbx.god ? ' · 무적' : ''}${sbx.fly ? ' · 날기' : ''}` : '');
+  ui.touchEl.classList.toggle('flying', !!sbx?.fly);
   const left = G.toSpawn + enemies.filter(e => !e.dying).length;
   ui.enemies.textContent = G.state === 'intermission' ? `다음 웨이브까지 ${Math.ceil(G.timer)}초` : `남은 귀신 ${left}`;
-  ui.hp.style.width = `${G.hp}%`; ui.hpt.textContent = Math.ceil(G.hp);
-  ui.st.style.width = `${G.sta}%`; ui.stt.textContent = Math.floor(G.sta); ui.st.classList.toggle('tired', G.exhausted);
+  const ps = pstat();
+  ui.hp.style.width = `${Math.min(100, G.hp / ps.hp * 100)}%`; ui.hpt.textContent = Math.ceil(G.hp);
+  ui.st.style.width = `${Math.min(100, G.sta / ps.sta * 100)}%`; ui.stt.textContent = Math.floor(G.sta); ui.st.classList.toggle('tired', G.exhausted);
   const melee = G.weapon === 'katana';
   $('ammo').classList.toggle('melee', melee);
   // 무기 슬롯: 들고 있는 무기 강조 + 교체 키 표시
@@ -1104,9 +1166,9 @@ function updateHUD(dt) {
   const gap = 1 + G.recoil * 0.25 + Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 6) * 0.6;
   ui.cross.style.transform = `scale(${gap})`;
   G.hurtFlash = Math.max(0, G.hurtFlash - dt * 1.5);
-  const low = G.hp < 30 ? 0.35 + 0.15 * Math.sin(G.time * 6) : 0;
+  const low = G.hp / pstat().hp < 0.3 ? 0.35 + 0.15 * Math.sin(G.time * 6) : 0;
   ui.vig.style.opacity = Math.max(G.hurtFlash, low);
-  if (G.hp < 30) { G.beatCd -= dt; if (G.beatCd <= 0) { sfx.heartbeat(); G.beatCd = 0.9; } }
+  if (G.hp / pstat().hp < 0.3) { G.beatCd -= dt; if (G.beatCd <= 0) { sfx.heartbeat(); G.beatCd = 0.9; } }
 }
 
 function updateFx(dt) {

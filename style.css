@@ -149,6 +149,9 @@ button { font-family: inherit; }
 #touch [data-btn=jump] { right: calc(10px * var(--ts)); bottom: calc(150px * var(--ts)); }
 #touch [data-btn=reload] { right: calc(116px * var(--ts)); bottom: calc(30px * var(--ts)); }
 #touch [data-btn=sprint] { right: calc(190px * var(--ts)); bottom: calc(90px * var(--ts)); }
+#touch [data-btn=descend] { right: calc(10px * var(--ts)); bottom: calc(225px * var(--ts)); }
+#touch .flyonly { display: none; }
+#touch.flying .flyonly { display: block; }
 #touch [data-btn=weapon] { right: calc(200px * var(--ts)); bottom: calc(170px * var(--ts)); }
 #touch .pausebtn { top: 12px; right: 50%; margin-right: -24px; width: 48px; height: 40px; border-radius: 6px; position: absolute; }
 #touch.lefty .tbtns { right: auto; left: 3vw; transform: scaleX(-1); }

@@ -1,5 +1,5 @@
 // 메뉴 화면, 설정 UI, 컨트롤러/키보드 메뉴 탐색
-import { settings, saveSettings, resetSection, DIFFICULTY, QUALITY, ACTIONS, PAD_NAMES, keyName } from './settings.js';
+import { settings, saveSettings, resetSection, DEFAULTS, DIFFICULTY, QUALITY, ACTIONS, PAD_NAMES, keyName } from './settings.js';
 import { captureNext, cancelCapture, isCapturing, padMenuEdges, getPad, layoutTouch } from './input.js';
 
 const $ = id => document.getElementById(id);
@@ -108,16 +108,80 @@ const TABS = [
     { choice: 'voice', label: '자막 음성 읽기', sub: '인트로 자막과 웨이브 안내를 읽어줌', opts: yn },
   ] },
 ];
+// ── 샌드박스 탭 (키 'sb.xxx' = settings.sandbox.xxx) ──
+const X = v => `×${(+v).toFixed(2)}`, N = v => `${Math.round(v)}`;
+const sb = (k, label, min, max, step, f = X, sub) => ({ range: 'sb.' + k, label, min, max, step, k: 1, f, sub });
+const sbc = (k, label, sub) => ({ choice: 'sb.' + k, label, sub, opts: yn });
+const SB_TABS = [
+  { id: 'sbwave', label: '웨이브', rows: () => [
+    sb('waves', '총 웨이브 수', 1, 60, 1, N),
+    sb('startWave', '시작 웨이브', 1, 60, 1, N, '총 웨이브 수보다 크면 마지막 웨이브부터'),
+    sb('breakTime', '웨이브 사이 쉬는 시간', 0, 30, 1, v => `${Math.round(v)}초`),
+    sb('midEvery', '중간보스 등장 간격', 0, 20, 1, v => +v ? `${Math.round(v)}웨이브마다` : '안 나옴', '마지막 웨이브는 최종보스가 대신 나옴'),
+    sbc('finalBoss', '마지막 웨이브 최종보스'),
+    sb('bossCount', '보스 웨이브당 보스 수', 1, 10, 1, v => `${Math.round(v)}마리`),
+  ] },
+  { id: 'sbmob', label: '일반 귀신', rows: () => [
+    { note: '× 배율은 일반 게임(선택한 난이도)의 웨이브별 값 대비입니다. 새로 나오는 귀신부터 적용됩니다.' },
+    sb('count', '마릿수', 0.2, 10, 0.1),
+    sb('hp', '체력', 0.1, 30, 0.1),
+    sb('dmg', '공격력', 0, 20, 0.1),
+    sb('speed', '속도', 0.1, 3, 0.05),
+    sb('size', '크기', 0.3, 6, 0.1, X, '클수록 공격 거리도 길어짐'),
+    sbc('teleport', '순간이동'),
+  ] },
+  { id: 'sbboss', label: '보스', rows: () => [
+    { sect: '중간보스 (× = 같은 웨이브 일반 귀신 대비)' },
+    sb('midSize', '크기', 0.5, 10, 0.1),
+    sb('midHp', '체력', 0.5, 200, 0.5),
+    sb('midDmg', '공격력', 0, 30, 0.1),
+    sb('midSpeed', '속도', 0.1, 3, 0.02),
+    { sect: '최종보스 (크기 × = 중간보스 대비, 나머지 × = 일반 귀신 대비)' },
+    sb('finalSize', '크기', 0.5, 6, 0.1),
+    sb('finalHp', '체력', 0.5, 500, 0.5),
+    sb('finalDmg', '공격력', 0, 50, 0.1),
+    sb('finalSpeed', '속도', 0.1, 3, 0.02),
+  ] },
+  { id: 'sbplayer', label: '캐릭터', rows: () => [
+    sbc('god', '무적', '피해를 받지 않음 · PC 단축키 G'),
+    sbc('fly', '날기', '점프 키 = 위로, Ctrl·C / 패드 B / 하강 버튼 = 아래로, 보는 방향으로 이동 · PC 단축키 F'),
+    sb('flySpeed', '날기 속도', 3, 80, 1, v => `${Math.round(v)} m/s`, '달리기 키를 누르면 2배'),
+    sbc('infAmmo', '무한 탄약'),
+    sbc('infStamina', '무한 스태미나'),
+    sb('playerHP', '최대 체력', 10, 5000, 10, N),
+    sb('stamina', '최대 스태미나', 20, 1000, 10, N),
+    sb('gunDmg', '총 데미지 (한 발)', 1, 2000, 1, N, '머리는 2.5배'),
+    sb('katanaDmg', '카타나 데미지', 1, 5000, 1, N),
+    sb('moveSpeed', '이동 속도', 0.3, 5, 0.05),
+    sb('jump', '점프 높이', 0.3, 10, 0.1),
+  ] },
+];
+const getV = k => k.startsWith('sb.') ? settings.sandbox[k.slice(3)] : settings[k];
+const setV = (k, v) => { if (k.startsWith('sb.')) settings.sandbox[k.slice(3)] = v; else settings[k] = v; };
+let tabset = TABS, sbStart = null;
+function setMode(set, title, startFn) {
+  tabset = set; sbStart = startFn;
+  $('st-title').textContent = title;
+  $('st-go').classList.toggle('hidden', !startFn);
+  $('st-close').textContent = startFn ? '뒤로' : '닫기';
+}
 let tabIdx = 0;
 export function openSettings(tabId) {
   const touchy = matchMedia('(pointer: coarse)').matches;
+  setMode(TABS, '설정', null);
   tabIdx = Math.max(0, TABS.findIndex(t => t.id === (tabId || (getPad() ? 'pad' : touchy ? 'touch' : 'pc'))));
+  show('settings');
+}
+// startFn이 있으면 '샌드박스 시작' 버튼 표시 (메인 메뉴에서), 없으면 게임 중 조정
+export function openSandbox(startFn) {
+  if (tabset !== SB_TABS) tabIdx = startFn ? 0 : 3;
+  setMode(SB_TABS, '샌드박스', startFn || null);
   show('settings');
 }
 let rows = [];
 function renderTab() {
-  $('tabs').innerHTML = TABS.map((t, i) => `<button class="tab ${i === tabIdx ? 'sel' : ''}" data-tab="${i}">${t.label}</button>`).join('');
-  rows = TABS[tabIdx].rows();
+  $('tabs').innerHTML = tabset.map((t, i) => `<button class="tab ${i === tabIdx ? 'sel' : ''}" data-tab="${i}">${t.label}</button>`).join('');
+  rows = tabset[tabIdx].rows();
   $('tabbody').innerHTML = rows.map((r, i) => {
     if (r.sect) return `<div class="sect">${r.sect}</div>`;
     if (r.note) return `<div class="foot">${r.note}</div>`;
@@ -128,30 +192,30 @@ function renderTab() {
       return `<div class="row nav" data-row="${i}"><span class="lab">${ACTIONS[r.action]}</span><span class="ctl"><span class="key" id="bind-${i}">${name}</span></span></div>`;
     }
     if (r.range) {
-      const v = settings[r.range];
-      return `<div class="row nav" data-row="${i}"><span class="lab">${r.label}</span><span class="ctl">
+      const v = getV(r.range);
+      return `<div class="row nav" data-row="${i}"><span class="lab">${r.label}${r.sub ? `<small>${r.sub}</small>` : ''}</span><span class="ctl">
         <input type="range" min="${r.min}" max="${r.max}" step="${r.step}" value="${v}" data-range="${i}" tabindex="-1"><span class="val" id="val-${i}">${fmt(r, v)}</span></span></div>`;
     }
-    const label = (r.opts.find(o => o[0] === settings[r.choice]) || r.opts[0])[1];
+    const label = (r.opts.find(o => o[0] === getV(r.choice)) || r.opts[0])[1];
     return `<div class="row nav" data-row="${i}"><span class="lab">${r.label}${r.sub ? `<small>${r.sub}</small>` : ''}</span>
       <span class="ctl"><span class="arrow">‹</span><span class="val">${label}</span><span class="arrow">›</span></span></div>`;
   }).join('');
   updateFocus();
 }
-const fmt = (r, v) => r.range === 'fov' ? `${v}°` : r.range === 'volume' || r.range === 'music' || r.range === 'touchOpacity' ? `${Math.round(v * 100)}%` : (+v).toFixed(2);
+const fmt = (r, v) => r.f ? r.f(v) : r.range === 'fov' ? `${v}°` : r.range === 'volume' || r.range === 'music' || r.range === 'touchOpacity' ? `${Math.round(v * 100)}%` : (+v).toFixed(2);
 
 function changeRow(i, dir) {
   const r = rows[i]; if (!r) return;
   if (r.range) {
-    const v = Math.min(r.max, Math.max(r.min, +(settings[r.range] + dir * r.step * (r.range === 'fov' ? 1 : 2)).toFixed(3)));
-    settings[r.range] = v; commit(r.range);
+    const v = Math.min(r.max, Math.max(r.min, +(getV(r.range) + dir * r.step * (r.k ?? (r.range === 'fov' ? 1 : 2))).toFixed(3)));
+    setV(r.range, v); commit(r.range);
     const inp = document.querySelector(`[data-range="${i}"]`); if (inp) inp.value = v;
     const val = $('val-' + i); if (val) val.textContent = fmt(r, v);
     return;
   }
   if (r.choice) {
-    const n = r.opts.length, cur = r.opts.findIndex(o => o[0] === settings[r.choice]);
-    settings[r.choice] = r.opts[((cur < 0 ? 0 : cur) + dir + n) % n][0]; commit(r.choice);
+    const n = r.opts.length, cur = r.opts.findIndex(o => o[0] === getV(r.choice));
+    setV(r.choice, r.opts[((cur < 0 ? 0 : cur) + dir + n) % n][0]); commit(r.choice);
     const f = focusIdx; renderTab(); focusIdx = f; updateFocus();
   }
 }
@@ -188,10 +252,18 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const i = e.target.dataset.range; if (i === undefined) return;
-  const r = rows[+i]; settings[r.range] = +e.target.value; commit(r.range);
-  $('val-' + i).textContent = fmt(r, settings[r.range]);
+  const r = rows[+i]; setV(r.range, +e.target.value); commit(r.range);
+  $('val-' + i).textContent = fmt(r, getV(r.range));
 });
-$('st-reset').onclick = () => { resetSection(TABS[tabIdx].reset); TABS[tabIdx].reset.forEach(k => onChange(k)); layoutTouch(); renderTab(); };
+$('st-reset').onclick = () => {
+  const t = tabset[tabIdx];
+  if (tabset === SB_TABS) { // 샌드박스: 이 탭의 항목만 기본값으로
+    for (const r of t.rows()) { const k = r.range || r.choice; if (k) { setV(k, DEFAULTS.sandbox[k.slice(3)]); onChange(k); } }
+    saveSettings();
+  } else { resetSection(t.reset); t.reset.forEach(k => onChange(k)); layoutTouch(); }
+  renderTab();
+};
+$('st-go').onclick = () => sbStart?.();
 $('st-close').onclick = () => back();
 
 // ── 포커스 탐색 (컨트롤러 / 방향키) ──
@@ -262,8 +334,8 @@ export function menuPadTick(dt) {
   const p = getPad();
   if (cur === 'settings' && p) {
     const lb = p.buttons[4]?.pressed, rb = p.buttons[5]?.pressed;
-    if (lb && !menuPadTick.lb) { tabIdx = (tabIdx + TABS.length - 1) % TABS.length; focusIdx = 0; renderTab(); }
-    if (rb && !menuPadTick.rb) { tabIdx = (tabIdx + 1) % TABS.length; focusIdx = 0; renderTab(); }
+    if (lb && !menuPadTick.lb) { tabIdx = (tabIdx + tabset.length - 1) % tabset.length; focusIdx = 0; renderTab(); }
+    if (rb && !menuPadTick.rb) { tabIdx = (tabIdx + 1) % tabset.length; focusIdx = 0; renderTab(); }
     menuPadTick.lb = lb; menuPadTick.rb = rb;
   }
   return e;

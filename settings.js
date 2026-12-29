@@ -40,6 +40,15 @@ export const DEFAULTS = {
   padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
   // 휴대폰
   touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprintMode: 'button', // 이전 이름 touchSprint('auto' 기본값)는 버리고 버튼 전용으로 초기화
+  // 샌드박스 모드 (메인 메뉴 → 샌드박스). 배율(×)은 일반 게임 값 대비
+  sandbox: {
+    waves: 18, startWave: 1, midEvery: 6, finalBoss: true, bossCount: 1, breakTime: 7,
+    count: 1, hp: 1, dmg: 1, speed: 1, size: 1, teleport: true,
+    midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.72,
+    finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.62,
+    playerHP: 100, stamina: 100, gunDmg: 28, katanaDmg: 50, moveSpeed: 1, jump: 1,
+    god: false, fly: false, flySpeed: 15, infAmmo: false, infStamina: false,
+  },
 };
 
 function merge(base, over) {
