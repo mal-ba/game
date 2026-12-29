@@ -15,7 +15,7 @@ const CFG = {
   stamina: 100,
   walk: 5.5, sprint: 9.5, jumpV: 6.2, gravity: 20, eye: 1.7,
   sprintDrain: 22, jumpCost: 15, staRegen: 18, staDelay: 0.8, exhaustedUntil: 25,
-  magSize: 30, startReserve: 150, reserveMax: 300, reloadTime: 2.3,
+  magSize: 30, startReserve: 150, reserveMax: 300, reloadTime: 2.3, heal: 35, // heal: 집 안 구급상자 회복량
   fireInterval: 0.1, dmg: 28, headMul: 2.5, range: 300,
   arenaR: 260,
   // 보스 (모델: 할로우 매트론). size는 일반 귀신 평균 크기(1.22) 대비 배율, hp/dmg/speed는 그 웨이브 일반 귀신 대비
@@ -52,7 +52,7 @@ function fbm(x, z, oct = 5) {
   return s;
 }
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-function heightAt(x, z) {
+function heightRaw(x, z) {
   const r = Math.hypot(x, z);
   let h = fbm(x * 0.008 + 3.1, z * 0.008 - 7.7) * 22 + fbm(x * 0.035, z * 0.035, 3) * 2.2;
   const ridge = 1 - Math.abs(fbm(x * 0.005 - 11, z * 0.005 + 5, 4));
@@ -61,6 +61,82 @@ function heightAt(x, z) {
   // 시작 지점 주변은 조금 평평하게
   h *= 0.35 + 0.65 * smooth(0, 40, r);
   return h;
+}
+
+// ── 집 5채: 시작 지점을 둘러싸게 흩어 놓고, 가장 평평한 자리를 골라 터를 고름 ──
+// r: 바닥 외곽을 덮는 반경(m). 정문(모델 -Z)이 맵 중앙을 보게 회전
+const HOUSE_KINDS = { villa: { r: 8.2 }, apt: { r: 21.5 } };
+const HOUSES = (() => {
+  const order = ['villa', 'apt', 'villa', 'apt', 'villa'], out = [];
+  order.forEach((kind, i) => {
+    const R = HOUSE_KINDS[kind].r; let best = null;
+    for (let k = 0; k < 60; k++) {
+      const a = (i / order.length) * Math.PI * 2 + 0.4 + (hash(i * 31 + k, 7) - 0.5) * 0.8;
+      const r = 55 + R + hash(k * 3 + 1, i * 13 + 3) * 70;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (out.some(o => Math.hypot(o.x - x, o.z - z) < o.r + R + 30)) continue;
+      let lo = Infinity, hi = -Infinity;
+      for (let u = -1; u <= 1; u += 0.5) for (let v = -1; v <= 1; v += 0.5) { const h = heightRaw(x + u * R, z + v * R); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      const score = hi - lo;
+      if (!best || score < best.score) best = { x, z, score };
+    }
+    const y = heightRaw(best.x, best.z), yaw = Math.atan2(best.x, best.z);
+    out.push({ kind, x: best.x, z: best.z, y, r: R, yaw, c: Math.cos(yaw), s: Math.sin(yaw), g: null, mesh: null });
+  });
+  return out;
+})();
+function heightAt(x, z) {
+  let h = heightRaw(x, z);
+  for (const H of HOUSES) {
+    const d = Math.hypot(x - H.x, z - H.z);
+    if (d < H.r + 14) h += (H.y - h) * (1 - smooth(H.r + 1.5, H.r + 14, d));
+  }
+  return h;
+}
+// 집 격자 (tools/bake_house.py 가 만든 json): floor/top = cm, flags 1 = 벽, 2 = 실내
+function houseCellOf(H, x, z) {
+  const g = H.g; if (!g) return -1;
+  const dx = x - H.x, dz = z - H.z; if (dx * dx + dz * dz > (H.r + 3) * (H.r + 3)) return -1;
+  const lx = dx * H.c - dz * H.s, lz = dx * H.s + dz * H.c; // 월드 → 집 로컬 (rotation.y = yaw 의 역)
+  const ci = Math.floor((lx - g.x0) / g.cell), ck = Math.floor((lz - g.z0) / g.cell);
+  return ci < 0 || ck < 0 || ci >= g.nx || ck >= g.nz ? -1 : ck * g.nx + ci;
+}
+function groundAt(x, z) { // 지형 + 집 바닥·계단
+  let h = heightAt(x, z);
+  for (const H of HOUSES) { const i = houseCellOf(H, x, z); if (i >= 0 && H.g.floor[i] >= 0) h = Math.max(h, H.y + H.g.floor[i] / 100); }
+  return h;
+}
+function indoorAt(x, z) { for (const H of HOUSES) { const i = houseCellOf(H, x, z); if (i >= 0 && (H.g.flags[i] & 2)) return H; } return null; }
+// 발 높이 feet 로 (x,z)에 설 수 없는지: 벽이거나 0.5m 넘는 턱 (점프하면 넘을 수 있음)
+function houseBlocked(x, z, feet) {
+  for (const H of HOUSES) {
+    const i = houseCellOf(H, x, z); if (i < 0) continue; const g = H.g;
+    if ((g.flags[i] & 1) && feet < H.y + g.top[i] / 100 - 0.15) return true;
+    if (g.floor[i] >= 0 && H.y + g.floor[i] / 100 - feet > 0.5) return true;
+  }
+  return false;
+}
+const BODY = [[0, 0], [0.28, 0], [-0.28, 0], [0, 0.28], [0, -0.28]];
+function bodyBlocked(x, z, feet) { for (const [ox, oz] of BODY) if (houseBlocked(x + ox, z + oz, feet)) return true; return false; }
+function pathBlocked(x0, z0, x1, z1, feet) { // 빠르게 움직여도 얇은 벽을 뚫지 않게 0.12m 간격으로 검사
+  const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.12));
+  for (let k = 1; k <= n; k++) if (bodyBlocked(x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n, feet)) return true;
+  return false;
+}
+// 총알이 집 벽에 막히는지: 집 반경 원과 겹치는 구간만 0.12m 간격으로 진행
+function houseHit(ro, rd, maxD) {
+  let best = -1;
+  for (const H of HOUSES) {
+    if (!H.g) continue;
+    const ox = ro.x - H.x, oz = ro.z - H.z, a = rd.x * rd.x + rd.z * rd.z; if (a < 1e-6) continue;
+    const b = ox * rd.x + oz * rd.z, c = ox * ox + oz * oz - (H.r + 1) * (H.r + 1), disc = b * b - a * c; if (disc < 0) continue;
+    const sq = Math.sqrt(disc), t0 = Math.max(0.3, (-b - sq) / a), t1 = Math.min((-b + sq) / a, best > 0 ? best : maxD);
+    for (let t = t0; t < t1; t += 0.12) {
+      const x = ro.x + rd.x * t, y = ro.y + rd.y * t, z = ro.z + rd.z * t, i = houseCellOf(H, x, z);
+      if (i >= 0 && (H.g.flags[i] & 1) && y < H.y + H.g.top[i] / 100 && y > H.y - 0.5) { best = t; break; }
+    }
+  }
+  return best;
 }
 
 // ───────────────────────── 렌더러 / 씬 ─────────────────────────
@@ -147,6 +223,7 @@ const PROPS = {
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
   const slope = (x, z, d = 2) => Math.abs(heightAt(x + d, z) - heightAt(x - d, z)) + Math.abs(heightAt(x, z + d) - heightAt(x, z - d));
   const put = (type, x, y, z, sc, sy, collR) => {
+    if (HOUSES.some(H => Math.hypot(x - H.x, z - H.z) < H.r + 5 + sc * 0.4)) return; // 집터엔 나무·바위 없음
     const it = { x, z, sc, m: new THREE.Matrix4() };
     q.setFromAxisAngle(up, Math.random() * Math.PI * 2);
     it.m.compose(p.set(x, y, z), q, sv.set(sc, sc * sy, sc));
@@ -307,13 +384,13 @@ const sfx = {
   heartbeat() { if (!AC) return; const t = AC.currentTime; [0, .22].forEach(d => { const o = AC.createOscillator(); o.frequency.setValueAtTime(60, t + d); o.frequency.exponentialRampToValueAtTime(30, t + d + .15); const g = AC.createGain(); env(g, t + d, .01, .7, .15); o.connect(g).connect(master); o.start(t + d); o.stop(t + d + .25); }); },
   wave() { if (!AC) return; const t = AC.currentTime; const o = AC.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 55; const o2 = AC.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 58.3; const f = AC.createBiquadFilter(); f.frequency.value = 300; const g = AC.createGain(); env(g, t, .3, .35, 2.2); o.connect(f); o2.connect(f); f.connect(g).connect(master); o.start(t); o2.start(t); o.stop(t + 2.6); o2.stop(t + 2.6); },
 };
-let windNode = null;
+let windNode = null, windGain = null;
 function startWind() {
   if (!AC || windNode) return;
   const n = AC.createBufferSource(); n.buffer = noiseBuf; n.loop = true;
   const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 400; f.Q.value = 0.7;
   const lfo = AC.createOscillator(); lfo.frequency.value = 0.08; const lg = AC.createGain(); lg.gain.value = 250; lfo.connect(lg).connect(f.frequency);
-  const g = AC.createGain(); g.gain.value = 0.08; n.connect(f).connect(g).connect(master); n.start(); lfo.start(); windNode = n;
+  const g = AC.createGain(); g.gain.value = 0.08; n.connect(f).connect(g).connect(master); n.start(); lfo.start(); windNode = n; windGain = g;
 }
 
 // ───────────────────────── 모델 로드 ─────────────────────────
@@ -321,7 +398,7 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 13 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 17 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 let matronGeo = null, matronGeoHi = null, matronGeoLow = null, eyeTex = null;
@@ -359,8 +436,9 @@ function makeIcon(geo, id, tilt) {
   r.dispose(); r.forceContextLoss?.();
 }
 async function loadAssets() {
-  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`)));
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
+  const [loaded, houseGrids] = await Promise.all([Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`))),
+    Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=1`).then(r => r.json())))]);
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
   // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
@@ -416,10 +494,55 @@ async function loadAssets() {
   matronGeoHi = G2.matron_hi; matronGeoLow = G2.matron_lo;
   for (const g2 of [matronGeoHi, matronGeoLow]) { g2.computeVertexNormals(); g2.computeBoundingSphere(); }
   matronGeo = QUALITY[settings.quality].lowModel ? matronGeoLow : matronGeoHi;
+  buildHouses({ villa: { hi: G2.house_villa, lo: G2.house_villa_lo, grid: houseGrids[0] }, apt: { hi: G2.house_apt, lo: G2.house_apt_lo, grid: houseGrids[1] } });
   { const c2 = document.createElement('canvas'); c2.width = c2.height = 64; const x2 = c2.getContext('2d');
     const gr2 = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
     gr2.addColorStop(0, 'rgba(255,230,170,1)'); gr2.addColorStop(.25, 'rgba(255,120,40,.85)'); gr2.addColorStop(1, 'rgba(120,0,0,0)');
     x2.fillStyle = gr2; x2.fillRect(0, 0, 64, 64); eyeTex = new THREE.CanvasTexture(c2); }
+}
+
+// ───────────────────────── 집 / 구급상자 ─────────────────────────
+const houseLight = new THREE.PointLight(0xffc68a, 0, 16, 1.6); scene.add(houseLight); // 집 안에서만 켜지는 따뜻한 불빛
+const medkits = [];
+function buildHouses(defs) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); // 빌라 벽은 한 겹이라 안쪽에서도 보이게
+  for (const d of Object.values(defs)) {
+    for (const g of [d.hi, d.lo]) { g.computeVertexNormals(); g.computeBoundingSphere(); }
+    const j = d.grid; j.floor = Int16Array.from(j.floor); j.top = Int16Array.from(j.top); j.flags = Uint8Array.from(j.flags);
+  }
+  for (const H of HOUSES) {
+    const d = defs[H.kind]; H.geo = d; H.g = d.grid;
+    H.mesh = new THREE.Mesh(QUALITY[settings.quality].lowModel ? d.lo : d.hi, mat);
+    H.mesh.position.set(H.x, H.y, H.z); H.mesh.rotation.y = H.yaw; scene.add(H.mesh);
+  }
+  // 구급상자: 흰 상자에 빨간 십자, 어둠 속에서도 보이게 은은히 빛남
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#e8e8e8'; x.fillRect(0, 0, 64, 64); x.fillStyle = '#c81818'; x.fillRect(24, 10, 16, 44); x.fillRect(10, 24, 44, 16);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const medMat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45 });
+  const medGeo = new THREE.BoxGeometry(0.5, 0.32, 0.32);
+  for (const H of HOUSES) for (const [hx, hz] of H.g.heal) {
+    const wx = H.x + hx * H.c + hz * H.s, wz = H.z - hx * H.s + hz * H.c, y = groundAt(wx, wz) + 0.45;
+    const m = new THREE.Mesh(medGeo, medMat); m.position.set(wx, y, wz); scene.add(m);
+    medkits.push({ mesh: m, y, taken: false });
+  }
+}
+function resetMedkits() { for (const k of medkits) { k.taken = false; k.mesh.visible = true; } }
+function updateHouses(dt) {
+  const ind = indoorAt(player.pos.x, player.pos.z); G.indoor = !!ind;
+  houseLight.intensity += ((ind ? 14 : 0) - houseLight.intensity) * Math.min(1, dt * 4);
+  houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
+  if (windGain) windGain.gain.value += ((ind ? 0.025 : 0.08) - windGain.gain.value) * Math.min(1, dt * 3); // 집 안은 바람 소리 작게
+  const max = pstat().hp, heal = SBX()?.healAmount ?? CFG.heal;
+  for (const k of medkits) {
+    if (k.taken) continue;
+    k.mesh.rotation.y += dt * 1.5; k.mesh.position.y = k.y + Math.sin(G.time * 2.5) * 0.06;
+    const dx = k.mesh.position.x - player.pos.x, dz = k.mesh.position.z - player.pos.z;
+    if (dx * dx + dz * dz > 1.6 || Math.abs(k.y - player.pos.y) > 2) continue;
+    if (G.hp >= max) { if (!$('pickup').classList.contains('show')) pickupToast('체력 가득'); continue; }
+    const got = Math.min(heal, max - G.hp); G.hp += got; k.taken = true; k.mesh.visible = false;
+    pickupToast(`+${Math.round(got)} 체력`); sfx.click(1500, .3); sfx.click(2000, .2);
+  }
 }
 
 // ───────────────────────── 이펙트 ─────────────────────────
@@ -445,7 +568,7 @@ const ui = {
   hud: $('hud'), loading: $('loading'), fps: $('fps'),
   wave: $('wave'), enemies: $('enemies'), banner: $('banner'), hp: $('hpfill'), hpt: $('hptext'), st: $('stfill'), stt: $('sttext'),
   mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), compass: $('compass'), vig: $('vignette'),
-  hit: $('hitmarker'), cross: $('crosshair'), touchEl: $('touch'),
+  hit: $('hitmarker'), cross: $('crosshair'), touchEl: $('touch'), indoor: $('indoor'),
   slotGun: $('slot-gun'), slotKat: $('slot-katana'), slotAmmo: $('slot-ammo'), keyGun: $('key-gun'), keyKat: $('key-katana'), slotState: $('slot-state'),
 };
 
@@ -501,6 +624,7 @@ function banner(html, dur = 2.5) {
 
 function nextWave() {
   G.wave++;
+  resetMedkits(); // 구급상자는 웨이브마다 다시 채워짐
   G.stats = waveStats(G.wave);
   const d = D(); G.stats.hp = Math.round(G.stats.hp * d.hp); G.stats.speed *= d.speed; G.stats.dmg *= d.dmg;
   const s = G.stats, sb = SBX();
@@ -538,7 +662,7 @@ function spawnEnemy(boss = false) {
     x = player.pos.x + Math.cos(a) * r; z = player.pos.z + Math.sin(a) * r;
     if (Math.hypot(x, z) < CFG.arenaR) break;
   }
-  mesh.position.set(x, heightAt(x, z), z);
+  mesh.position.set(x, groundAt(x, z), z);
   scene.add(mesh);
   const hp = Math.max(1, Math.round(B ? s.hp * B.hp : s.nHp));
   const e = {
@@ -602,6 +726,7 @@ function shoot() {
 
   let best = CFG.range, bestE = null, bestHead = false;
   const th = terrainHit(ro, rd, CFG.range); if (th > 0) best = th;
+  const hh = houseHit(ro, rd, best); if (hh > 0 && hh < best) best = hh;
   for (const e of enemies) {
     if (e.dying) continue;
     for (const hb of e.hb) {
@@ -618,7 +743,8 @@ function shoot() {
     burst(end, bestHead ? 0xff2222 : 0x881111, bestHead ? 10 : 6);
     hitMarker(bestHead); sfx.hit(bestHead);
     if (bestE.hp <= 0) killEnemy(bestE, bestHead);
-  } else if (th > 0) burst(end, 0x6b5a40, 5, 3);
+  } else if (hh > 0 && hh <= best) burst(end, 0xb8ad98, 5, 3);
+  else if (th > 0) burst(end, 0x6b5a40, 5, 3);
 }
 
 function hitMarker(head) {
@@ -644,7 +770,7 @@ const magMat = new THREE.MeshStandardMaterial({ color: 0xffc860, emissive: 0x7a4
 function dropPickup(pos, type, amount) {
   const mesh = new THREE.Mesh(magGeo, magMat);
   mesh.scale.setScalar(0.32); mesh.rotation.z = 0.25;
-  mesh.position.set(pos.x, heightAt(pos.x, pos.z) + 0.6, pos.z);
+  mesh.position.set(pos.x, groundAt(pos.x, pos.z) + 0.6, pos.z);
   scene.add(mesh); pickups.push({ mesh, type, amount, life: 40 });
 }
 
@@ -716,7 +842,7 @@ function startGame(sandbox = false) {
 }
 function toMainMenu() {
   document.exitPointerLock?.();
-  clearWorld(); G = null; mode = 'menu'; setMusicMode('menu');
+  clearWorld(); G = null; mode = 'menu'; setMusicMode('menu'); houseLight.intensity = 0; if (windGain) windGain.gain.value = 0.08;
   ui.hud.classList.add('hidden'); showTouch(false);
   if (menuMomo) scene.add(menuMomo);
   menu.show('menu', { replace: true });
@@ -760,6 +886,7 @@ function applyGraphics() {
   mist.visible = q.mist;
   if (momoGeoHi) momoGeo = q.lowModel ? momoGeoLow : momoGeoHi;
   if (matronGeoHi) matronGeo = q.lowModel ? matronGeoLow : matronGeoHi;
+  for (const H of HOUSES) if (H.mesh) H.mesh.geometry = q.lowModel ? H.geo.lo : H.geo.hi;
   ui.fps.classList.toggle('hidden', !settings.showFps);
 }
 
@@ -858,7 +985,7 @@ function updatePlayer(dt) {
     player.pos.addScaledVector(player.vel, dt);
     const rr = Math.hypot(player.pos.x, player.pos.z);
     if (rr > CFG.arenaR) { player.pos.x *= CFG.arenaR / rr; player.pos.z *= CFG.arenaR / rr; }
-    const fh = heightAt(player.pos.x, player.pos.z);
+    const fh = groundAt(player.pos.x, player.pos.z);
     player.pos.y = Math.min(fh + 300, Math.max(fh, player.pos.y));
     player.onGround = player.pos.y - fh < 0.05;
   } else {
@@ -879,6 +1006,7 @@ function updatePlayer(dt) {
   const rise = heightAt(nx, nz) - heightAt(player.pos.x, player.pos.z);
   const horiz = Math.hypot(player.vel.x, player.vel.z) * dt;
   if (player.onGround && horiz > 0 && rise / horiz > 1.4) { player.vel.x *= 0.2; player.vel.z *= 0.2; }
+  const px0 = player.pos.x, pz0 = player.pos.z;
   player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt; player.pos.y += player.vel.y * dt;
 
   // 나무·바위 충돌
@@ -894,8 +1022,15 @@ function updatePlayer(dt) {
   // 경계
   const r = Math.hypot(player.pos.x, player.pos.z);
   if (r > CFG.arenaR) { player.pos.x *= CFG.arenaR / r; player.pos.z *= CFG.arenaR / r; }
+  // 집 벽: 막히면 축별로 미끄러짐 (이미 벽 속이면 빠져나올 수 있게 검사 안 함)
+  const feet = player.pos.y;
+  if (!bodyBlocked(px0, pz0, feet) && pathBlocked(px0, pz0, player.pos.x, player.pos.z, feet)) {
+    if (!pathBlocked(px0, pz0, player.pos.x, pz0, feet)) { player.pos.z = pz0; player.vel.z = 0; }
+    else if (!pathBlocked(px0, pz0, px0, player.pos.z, feet)) { player.pos.x = px0; player.vel.x = 0; }
+    else { player.pos.x = px0; player.pos.z = pz0; player.vel.x = player.vel.z = 0; }
+  }
 
-  const gh = heightAt(player.pos.x, player.pos.z);
+  const gh = groundAt(player.pos.x, player.pos.z);
   if (player.pos.y <= gh) { player.pos.y = gh; player.vel.y = 0; player.onGround = true; }
   else if (player.pos.y - gh > 0.3) player.onGround = false;
   else if (player.vel.y <= 0) { player.pos.y = gh; player.onGround = true; }
@@ -1080,7 +1215,7 @@ function updateEnemies(dt) {
     const wob = Math.sin(G.time * 2.2 + e.phase) * 0.35 * Math.min(1, dist / 15);
     m.position.x += (vx - vz * wob) * sp * dt; m.position.z += (vz + vx * wob) * sp * dt;
     const hover = Math.sin(G.time * 3 + e.phase) * 0.12 + 0.15;
-    m.position.y = heightAt(m.position.x, m.position.z) + hover;
+    m.position.y = groundAt(m.position.x, m.position.z) + hover; // 귀신은 벽을 통과하지만 집 바닥 위를 떠다님
     // 플레이어를 향해 회전 (모델 정면 +Z)
     const targetYaw = Math.atan2(dx, dz);
     let dy = targetYaw - m.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -1107,7 +1242,7 @@ function updateEnemies(dt) {
 function updatePickups(dt) {
   for (let i = pickups.length - 1; i >= 0; i--) {
     const p = pickups[i]; p.life -= dt;
-    p.mesh.rotation.y += dt * 2; p.mesh.position.y = heightAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
+    p.mesh.rotation.y += dt * 2; p.mesh.position.y = groundAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
     p.mesh.visible = p.life > 6 || Math.sin(G.time * 20) > 0;
     const d = Math.hypot(p.mesh.position.x - player.pos.x, p.mesh.position.z - player.pos.z);
     // 예비 탄약이 최대(300)면 줍지 않고 바닥에 남겨둠
@@ -1161,7 +1296,9 @@ function updateHUD(dt) {
   ui.reloadtip.textContent = melee ? `탄약 ${G.mag} / ${G.reserve}` : G.reloading > 0 ? '재장전 중…' : G.mag === 0 ? (G.reserve > 0 ? 'R 재장전' : '탄약 없음!') : G.mag <= 7 && G.reserve > 0 ? 'R 재장전' : '';
   ui.score.textContent = Math.floor(G.score);
   let near = Infinity; for (const e of enemies) if (!e.dying) near = Math.min(near, e.mesh.position.distanceTo(player.pos));
-  ui.compass.textContent = near < Infinity ? `가장 가까운 귀신 ${Math.round(near)}m` : '';
+  let nh = Infinity; for (const H of HOUSES) nh = Math.min(nh, Math.hypot(H.x - player.pos.x, H.z - player.pos.z) - H.r * 0.7);
+  ui.compass.innerHTML = (near < Infinity ? `가장 가까운 귀신 ${Math.round(near)}m` : '') + (G.indoor ? '<br>집 안' : nh < Infinity ? `<br>가장 가까운 집 ${Math.max(0, Math.round(nh))}m` : '');
+  ui.indoor.classList.toggle('hidden', !G.indoor);
   ui.cross.style.opacity = 1 - G.ads;
   const gap = 1 + G.recoil * 0.25 + Math.min(1, Math.hypot(player.vel.x, player.vel.z) / 6) * 0.6;
   ui.cross.style.transform = `scale(${gap})`;
@@ -1204,6 +1341,7 @@ function frame() {
         updateAimAssist();
         updatePlayer(dt); updateWeapon(dt); updateWaves(dt);
         if (!G.over) updateEnemies(dt);
+        if (!G.over) updateHouses(dt);
         updatePickups(dt); updateHUD(dt);
       }
     }

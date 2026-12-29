@@ -47,7 +47,7 @@ export const DEFAULTS = {
     midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.72,
     finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.62,
     playerHP: 100, stamina: 100, gunDmg: 28, katanaDmg: 50, moveSpeed: 1, jump: 1,
-    god: false, fly: false, flySpeed: 15, infAmmo: false, infStamina: false,
+    god: false, fly: false, flySpeed: 15, infAmmo: false, infStamina: false, healAmount: 35,
   },
 };
 

@@ -154,6 +154,7 @@ const SB_TABS = [
     sb('katanaDmg', '카타나 데미지', 1, 5000, 1, N),
     sb('moveSpeed', '이동 속도', 0.3, 5, 0.05),
     sb('jump', '점프 높이', 0.3, 10, 0.1),
+    sb('healAmount', '구급상자 회복량', 0, 1000, 5, N, '집 안 구급상자 하나당'),
   ] },
 ];
 const getV = k => k.startsWith('sb.') ? settings.sandbox[k.slice(3)] : settings[k];

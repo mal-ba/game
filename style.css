@@ -105,6 +105,7 @@ button { font-family: inherit; }
 #topbar { position: absolute; top: 18px; left: 0; right: 0; text-align: center; text-shadow: 0 0 6px #000; }
 #wave { font-size: 30px; font-weight: 700; letter-spacing: 4px; color: #e44; }
 #enemies { font-size: 16px; color: #ccc; margin-top: 2px; }
+#indoor { display: inline-block; margin-top: 6px; padding: 2px 12px; font-size: 14px; color: #ffd9a8; border: 1px solid rgba(255,200,140,.5); background: rgba(60,35,10,.45); border-radius: 3px; }
 #banner { position: absolute; top: 30%; left: 0; right: 0; text-align: center; font-size: 46px; font-weight: 700;
   letter-spacing: 6px; color: #f44; text-shadow: 0 0 20px #000, 0 0 40px #600; opacity: 0; transition: opacity .4s; white-space: pre-line; }
 #banner.show { opacity: 1; }
