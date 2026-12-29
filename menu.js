@@ -86,14 +86,14 @@ const TABS = [
     { choice: 'padAimAssist', label: '조준 보정', sub: '귀신 위에서 시점이 느려짐', opts: yn },
     { choice: 'padVibration', label: '진동', opts: yn },
   ] },
-  { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprint'], rows: () => [
+  { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprintMode'], rows: () => [
     { diagram: [['화면 왼쪽 드래그', settings.touchLeft ? '시점' : '이동 스틱'], ['화면 오른쪽 드래그', settings.touchLeft ? '이동 스틱' : '시점'],
       ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐'], ['무기 버튼', '총 ↔ 카타나']] },
     { range: 'touchSens', label: '시점 감도', min: 0.3, max: 3, step: 0.05 },
     { range: 'touchSize', label: '버튼 크기', min: 0.7, max: 1.5, step: 0.05 },
     { range: 'touchOpacity', label: '버튼 투명도', min: 0.15, max: 1, step: 0.05 },
     { choice: 'touchLeft', label: '왼손잡이 배치', sub: '스틱과 버튼 좌우 바꾸기', opts: yn },
-    { choice: 'touchSprint', label: '달리기', opts: [['auto', '스틱 끝까지 밀면 자동'], ['button', '버튼으로만']] },
+    { choice: 'touchSprintMode', label: '달리기', opts: [['button', '버튼으로만'], ['auto', '스틱 밖으로 길게 밀면 자동']] },
     { choice: 'touchAimAssist', label: '조준 보정', opts: yn },
   ] },
   { id: 'gfx', label: '그래픽', reset: ['quality', 'fov', 'showFps'], rows: () => [

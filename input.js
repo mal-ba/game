@@ -104,7 +104,7 @@ export function padMenuEdges(dt) {
 const touch = {
   el: null, stick: null, knob: null, moveId: null, lookId: null, sx: 0, sy: 0, mx: 0, my: 0, lx: 0, ly: 0, ldx: 0, ldy: 0,
   buttons: {}, edges: {}, active: false,
-  reset() { this.moveId = this.lookId = null; this.mx = this.my = 0; this.buttons = {}; this.edges = {}; if (this.knob) this.knob.style.transform = ''; },
+  reset() { this.moveId = this.lookId = null; this.mx = this.my = this.over = 0; this.buttons = {}; this.edges = {}; if (this.knob) this.knob.style.transform = ''; },
 };
 export function touchActive() { return touch.active; }
 
@@ -135,6 +135,7 @@ function setupTouch() {
     for (const t of e.changedTouches) {
       if (t.identifier === touch.moveId) {
         let dx = t.clientX - touch.sx, dy = t.clientY - touch.sy; const d = Math.hypot(dx, dy), r = R();
+        touch.over = -(t.clientY - touch.sy) / r; // 스틱 반지름 대비 앞으로 민 거리 (자르기 전)
         if (d > r) { dx *= r / d; dy *= r / d; }
         touch.mx = dx / r; touch.my = -dy / r; touch.knob.style.transform = `translate(${dx}px,${dy}px)`;
       } else if (t.identifier === touch.lookId) {
@@ -145,7 +146,7 @@ function setupTouch() {
   }, { passive: false });
   const end = e => {
     for (const t of e.changedTouches) {
-      if (t.identifier === touch.moveId) { touch.moveId = null; touch.mx = touch.my = 0; touch.knob.style.transform = ''; touch.stick.classList.remove('on'); }
+      if (t.identifier === touch.moveId) { touch.moveId = null; touch.mx = touch.my = touch.over = 0; touch.knob.style.transform = ''; touch.stick.classList.remove('on'); }
       if (t.identifier === touch.lookId) touch.lookId = null;
       for (const a in touch.buttons) if (touch.buttons[a] === t.identifier) {
         delete touch.buttons[a]; el.querySelector(`[data-btn="${a}"]`)?.classList.remove('on');
@@ -223,8 +224,9 @@ export function pollInput(dt, adsAmount) {
     if (E.aim) aimToggled = !aimToggled;     // 터치 조준은 토글
     if (E.sprint) sprintToggled = !sprintToggled;
     touch.edges = {};
-    // 자동 달리기: 스틱을 끝까지 밀면 달림
-    if (s.touchSprint === 'auto' && touch.my > 0.92) sprintHeld = true;
+    // 자동 달리기(설정에서 켰을 때만): 손가락을 스틱 바깥으로 반지름의 1.6배 넘게 앞으로 끌어야 달림
+    // (예전엔 스틱을 끝까지만 밀어도 켜져서, 그냥 걸어도 혼자 달림)
+    if (s.touchSprintMode === 'auto' && touch.over > 1.6 && touch.my > 0.8) sprintHeld = true;
   }
 
   // 조준/달리기 모드 (누르고 있기 / 토글)

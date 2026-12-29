@@ -39,7 +39,7 @@ export const DEFAULTS = {
   pad: { fire: 7, aim: 6, jump: 0, reload: 2, sprint: 10, weapon: 3, pause: 9 },
   padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
   // 휴대폰
-  touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprint: 'auto',
+  touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprintMode: 'button', // 이전 이름 touchSprint('auto' 기본값)는 버리고 버튼 전용으로 초기화
 };
 
 function merge(base, over) {
