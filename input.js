@@ -5,13 +5,13 @@ export const input = {
   moveX: 0, moveY: 0,       // -1..1 (y+ = 앞)
   lookX: 0, lookY: 0,       // 이번 프레임 회전량 (라디안)
   fire: false, aim: false, sprint: false,
-  jump: false, reload: false, pause: false, // 이번 프레임에 눌림 (엣지)
+  jump: false, reload: false, pause: false, weapon: false, pick: 0, // 이번 프레임에 눌림 (엣지), pick: 1=총 2=칼
   device: 'kb',             // 마지막으로 사용한 장치: kb | pad | touch
   aimAssistOn: false,
 };
 
 const down = new Set();     // 키보드 코드 + 'Mouse0' 등
-let mouseDX = 0, mouseDY = 0;
+let mouseDX = 0, mouseDY = 0, wheelSwap = false;
 let capture = null;         // 키 재설정 대기
 let canvas;
 let aimToggled = false, sprintToggled = false;
@@ -174,6 +174,7 @@ export function initInput(cv) {
     mouseDX += e.movementX; mouseDY += e.movementY;
     if (Math.abs(e.movementX) + Math.abs(e.movementY) > 2) input.device = 'kb';
   });
+  addEventListener('wheel', e => { if (document.pointerLockElement === canvas && Math.abs(e.deltaY) > 20) wheelSwap = true; }, { passive: true });
   addEventListener('blur', () => down.clear());
   setupTouch(); layoutTouch();
 }
@@ -182,7 +183,7 @@ export function initInput(cv) {
 export function pollInput(dt, adsAmount) {
   const kb = settings.kb, s = settings;
   const k = c => down.has(c);
-  let mx = 0, my = 0, lx = 0, ly = 0, fire = false, aimHeld = false, sprintHeld = false, jump = false, reload = false, pause = false;
+  let mx = 0, my = 0, lx = 0, ly = 0, fire = false, aimHeld = false, sprintHeld = false, jump = false, reload = false, pause = false, weapon = false;
 
   // 키보드/마우스
   if (k(kb.forward)) my += 1; if (k(kb.back)) my -= 1;
@@ -190,7 +191,8 @@ export function pollInput(dt, adsAmount) {
   const ms = 0.0022 * s.mouseSens * (adsAmount > 0.5 ? 0.6 : 1);
   lx -= mouseDX * ms; ly -= mouseDY * ms * (s.mouseInvertY ? -1 : 1);
   mouseDX = mouseDY = 0;
-  fire ||= k(kb.fire); jump ||= k(kb.jump); reload ||= k(kb.reload); pause ||= k(kb.pause);
+  fire ||= k(kb.fire); jump ||= k(kb.jump); reload ||= k(kb.reload); pause ||= k(kb.pause); weapon ||= k(kb.weapon);
+  const pick1 = k('Digit1'), pick2 = k('Digit2');
   const kbAim = k(kb.aim), kbSprint = k(kb.sprint);
 
   // 게임패드
@@ -207,7 +209,7 @@ export function pollInput(dt, adsAmount) {
     const P = s.pad;
     if (btn(p, P.fire)) { fire = true; input.device = 'pad'; }
     padAim = btn(p, P.aim); padSprint = btn(p, P.sprint);
-    jump ||= btn(p, P.jump); reload ||= btn(p, P.reload); pause ||= btn(p, P.pause);
+    jump ||= btn(p, P.jump); reload ||= btn(p, P.reload); pause ||= btn(p, P.pause); weapon ||= btn(p, P.weapon);
     if (p.buttons.some(b => b.pressed)) input.device = 'pad';
   }
 
@@ -217,7 +219,7 @@ export function pollInput(dt, adsAmount) {
     const ts = 0.0045 * s.touchSens * (adsAmount > 0.5 ? 0.55 : 1) * (input.aimAssistOn && s.touchAimAssist ? 0.6 : 1);
     lx -= touch.ldx * ts; ly -= touch.ldy * ts; touch.ldx = touch.ldy = 0;
     const B = touch.buttons, E = touch.edges;
-    fire ||= 'fire' in B; jump ||= !!E.jump; reload ||= !!E.reload; pause ||= !!E.pause;
+    fire ||= 'fire' in B; jump ||= !!E.jump; reload ||= !!E.reload; pause ||= !!E.pause; weapon ||= !!E.weapon;
     if (E.aim) aimToggled = !aimToggled;     // 터치 조준은 토글
     if (E.sprint) sprintToggled = !sprintToggled;
     touch.edges = {};
@@ -238,5 +240,7 @@ export function pollInput(dt, adsAmount) {
   input.moveX = mx; input.moveY = my; input.lookX = lx; input.lookY = ly;
   input.fire = fire; input.aim = aimHeld || aimToggled; input.sprint = sprintHeld || sprintToggled;
   input.jump = edge('jump', jump); input.reload = edge('reload', reload); input.pause = edge('pause', pause);
+  input.weapon = edge('weapon', weapon) || wheelSwap; wheelSwap = false;
+  input.pick = edge('pick1', pick1) ? 1 : edge('pick2', pick2) ? 2 : 0;
 }
 export function resetToggles() { aimToggled = sprintToggled = false; }

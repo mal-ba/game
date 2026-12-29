@@ -70,11 +70,11 @@ const TABS = [
     { choice: 'mouseInvertY', label: '상하 반전', opts: yn },
     { choice: 'aimMode', label: '조준 방식', opts: holdToggle },
     { choice: 'sprintMode', label: '달리기 방식', opts: holdToggle },
-    { note: 'Esc는 항상 일시정지 (마우스 잠금 해제)' },
+    { note: 'Esc는 항상 일시정지 (마우스 잠금 해제) · 숫자 1 = 총, 2 = 카타나 · 마우스 휠로도 무기 교체' },
   ] },
   { id: 'pad', label: 'Xbox 컨트롤러', reset: ['pad', 'padSens', 'padInvertY', 'padDeadzone', 'padSwap', 'padVibration', 'padAimAssist', 'padAimMode'], rows: () => [
     { diagram: [['왼쪽 스틱', settings.padSwap ? '시점' : '이동'], ['오른쪽 스틱', settings.padSwap ? '이동' : '시점'],
-      ['LS 클릭', '기본 달리기 (토글)'], ['Menu', '기본 일시정지']] },
+      ['LS 클릭', '기본 달리기 (토글)'], ['Y', '기본 무기 교체'], ['Menu', '기본 일시정지']] },
     { sect: '버튼 설정 (선택 후 컨트롤러 버튼 입력, View 버튼 취소)' },
     ...Object.keys(settings.pad).map(a => ({ bind: 'pad', action: a })),
     { sect: '스틱' },
@@ -88,7 +88,7 @@ const TABS = [
   ] },
   { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprint'], rows: () => [
     { diagram: [['화면 왼쪽 드래그', settings.touchLeft ? '시점' : '이동 스틱'], ['화면 오른쪽 드래그', settings.touchLeft ? '이동 스틱' : '시점'],
-      ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐']] },
+      ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐'], ['무기 버튼', '총 ↔ 카타나']] },
     { range: 'touchSens', label: '시점 감도', min: 0.3, max: 3, step: 0.05 },
     { range: 'touchSize', label: '버튼 크기', min: 0.7, max: 1.5, step: 0.05 },
     { range: 'touchOpacity', label: '버튼 투명도', min: 0.15, max: 1, step: 0.05 },
@@ -101,9 +101,11 @@ const TABS = [
     { range: 'fov', label: '시야각 (FOV)', min: 60, max: 100, step: 1 },
     { choice: 'showFps', label: 'FPS 표시', opts: yn },
   ] },
-  { id: 'game', label: '게임 · 사운드', reset: ['difficulty', 'volume'], rows: () => [
+  { id: 'game', label: '게임 · 사운드', reset: ['difficulty', 'volume', 'music', 'voice'], rows: () => [
     { choice: 'difficulty', label: '난이도', sub: '다음 게임부터 적용', opts: Object.entries(DIFFICULTY).map(([k, d]) => [k, d.label]) },
-    { range: 'volume', label: '음량', min: 0, max: 1, step: 0.05 },
+    { range: 'volume', label: '효과음 · 음성 음량', min: 0, max: 1, step: 0.05 },
+    { range: 'music', label: '배경음악 음량', min: 0, max: 1, step: 0.05 },
+    { choice: 'voice', label: '자막 음성 읽기', sub: '인트로 자막과 웨이브 안내를 읽어줌', opts: yn },
   ] },
 ];
 let tabIdx = 0;
@@ -136,7 +138,7 @@ function renderTab() {
   }).join('');
   updateFocus();
 }
-const fmt = (r, v) => r.range === 'fov' ? `${v}°` : r.range === 'volume' || r.range === 'touchOpacity' ? `${Math.round(v * 100)}%` : (+v).toFixed(2);
+const fmt = (r, v) => r.range === 'fov' ? `${v}°` : r.range === 'volume' || r.range === 'music' || r.range === 'touchOpacity' ? `${Math.round(v * 100)}%` : (+v).toFixed(2);
 
 function changeRow(i, dir) {
   const r = rows[i]; if (!r) return;

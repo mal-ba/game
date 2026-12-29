@@ -22,6 +22,7 @@ python3 -m http.server 8000
 | 조준 | 마우스 오른쪽 | LT | 조준 (토글) |
 | 달리기 | 왼쪽 Shift | LS 클릭 (토글) | 스틱 끝까지 / 달리기 버튼 |
 | 점프 · 재장전 | Space · R | A · X | 점프 · 장전 |
+| 무기 교체 (총 ↔ 카타나) | Q · 1/2 · 마우스 휠 | Y | 무기 |
 | 일시정지 | Esc / P | Menu | II 버튼 |
 
 설정 → PC 조작 / Xbox 컨트롤러 / 휴대폰 조작 탭에서 키·버튼 재설정, 감도, 상하 반전, 토글/홀드, 데드존, 스틱 교체, 진동, 조준 보정, 버튼 크기·투명도, 왼손 배치를 바꿀 수 있음. 설정은 브라우저(localStorage)에 저장됨.
@@ -33,6 +34,9 @@ python3 -m http.server 8000
 - 웨이브 n: 귀신 `5+2n`마리, 체력 `50+22(n-1)`, 속도 `3.4+0.34(n-1)` (18웨이브: 424 HP, 9.2 m/s — 플레이어 전력질주 9.5). 30~55m에서 등장, 멀면 최대 1.9배로 몰려오고 40m 밖이면 순간이동
 - 6·12·18 웨이브에 거대 모모(체력 8배) 등장, 7웨이브부터 귀신이 순간이동
 - 머리 2.5배 데미지
+- 카타나(`models/katana.glb`): 근접 베기 80 데미지, 앞쪽 부채꼴 약 2.7m 범위 다중 타격, 맞은 귀신은 뒤로 밀려남. 한 번에 스태미나 8 (부족하면 느리게 벰), 탄약 소모 없음
+- 귀신은 한 대 때리면 0.8초 멈칫하며 살짝 물러났다가 다시 덮침
+- 배경음악은 Web Audio로 실시간 합성 (메뉴: 오르골, 전투: 드론 + 귀신이 가까울수록 빨라지는 고동). 인트로 자막·웨이브 안내는 브라우저 음성(speechSynthesis)으로 읽음 — 설정 → 게임·사운드에서 끌 수 있음
 
 밸런스 수치는 `main.js` 상단 `CFG`, `waveStats`에서 조정.
 
@@ -40,7 +44,7 @@ python3 -m http.server 8000
 - `models/ak47.glb` 플레이어 총 (원본)
 - `models/momo.glb` 원본, `models/momo_lod.glb` 게임용 경량 버전 (`tools/decimate.py`로 생성: 받침대 제거, 30만→8만 폴리)
 - `models/momo_low.glb` 그래픽 낮음/중간용 초경량 버전 (1.7만 폴리)
-- `settings.js` 설정·저장, `input.js` 키보드/마우스·게임패드·터치 통합 입력, `menu.js` 메뉴·설정 UI
+- `settings.js` 설정·저장, `input.js` 키보드/마우스·게임패드·터치 통합 입력, `menu.js` 메뉴·설정 UI, `music.js` 배경음악·자막 음성
 - `models/pines_hi|lo.glb` 소나무 군락 (원본 108만 → 5천 / 1.4천 폴리), `models/mossy_hi|lo.glb` 바닥 이끼 바위 (47만 → 3천 / 570), `models/sentinels_hi|lo.glb` 산 바위 첨탑 (20만 → 3천 / 780). 가까우면 hi, 멀면 lo, 안개 너머는 그리지 않음
 - `models/source/` 원본 GLB. 재생성: `python3 tools/decimate.py <원본> <중간> <cell> --keep-base` 후 `node tools/simplify.mjs <중간> <출력> <삼각형 수> 0.0001` (meshoptimizer 필요)
 - `vendor/` three.js r170

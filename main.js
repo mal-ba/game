@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { settings, freshSettings, saveSettings, DIFFICULTY, QUALITY } from './settings.js';
 import { input, initInput, pollInput, showTouch, rumble, clearInput, resetToggles, setPadListener, getPad, touchActive } from './input.js';
 import * as menu from './menu.js';
+import { initMusic, setMusicMode, setMusicVolume, updateMusic, speak, stopSpeech } from './music.js';
 
 const IS_TOUCH = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
 if (freshSettings && IS_TOUCH) { settings.quality = 'low'; saveSettings(); }
@@ -286,6 +287,18 @@ const sfx = {
     const g = AC.createGain(); env(g, t, .05, .5, .6); n.connect(f).connect(g).connect(spatial(pos)); n.start(t, Math.random()); n.stop(t + .8);
   },
   die(pos) { this.scream(pos, 0.6); },
+  swing() {
+    if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
+    const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(3500, t + .18);
+    const g = AC.createGain(); env(g, t, .03, .45, .2); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .3);
+  },
+  slash() {
+    if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
+    const f = AC.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1500; const g = AC.createGain(); env(g, t, .002, .6, .12);
+    n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .2);
+    const o = AC.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(60, t + .15);
+    const g2 = AC.createGain(); env(g2, t, .002, .5, .15); o.connect(g2).connect(master); o.start(t); o.stop(t + .2);
+  },
   pickup() { if (!AC) return; const t = AC.currentTime; [660, 990].forEach((fr, i) => { const o = AC.createOscillator(); o.frequency.value = fr; const g = AC.createGain(); env(g, t + i * .07, .005, .25, .12); o.connect(g).connect(master); o.start(t + i * .07); o.stop(t + i * .07 + .2); }); },
   heartbeat() { if (!AC) return; const t = AC.currentTime; [0, .22].forEach(d => { const o = AC.createOscillator(); o.frequency.setValueAtTime(60, t + d); o.frequency.exponentialRampToValueAtTime(30, t + d + .15); const g = AC.createGain(); env(g, t + d, .01, .7, .15); o.connect(g).connect(master); o.start(t + d); o.stop(t + d + .25); }); },
   wave() { if (!AC) return; const t = AC.currentTime; const o = AC.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 55; const o2 = AC.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 58.3; const f = AC.createBiquadFilter(); f.frequency.value = 300; const g = AC.createGain(); env(g, t, .3, .35, 2.2); o.connect(f); o2.connect(f); f.connect(g).connect(master); o.start(t); o2.start(t); o.stop(t + 2.6); o2.stop(t + 2.6); },
@@ -309,14 +322,26 @@ const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g),
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 const gunRoot = new THREE.Group(); camera.add(gunRoot);
 const gunKick = new THREE.Group(); gunRoot.add(gunKick);
+// 카타나 뷰모델: katanaRoot(위치/흔들림) → katanaSwing(베기 애니메이션 회전) → 메시
+const katanaRoot = new THREE.Group(); camera.add(katanaRoot);
+const katanaSwing = new THREE.Group(); katanaRoot.add(katanaSwing);
+katanaRoot.visible = false;
 const muzzle = new THREE.Object3D();
 let flash, flashLight;
 
 async function loadAssets() {
-  const names = ['ak47', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=6`)));
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=7`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
-  const [ak, , momo, momoLow] = loaded;
+  const [ak, , , momo, momoLow] = loaded;
+  // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
+  const kg = G2.katana; kg.computeVertexNormals();
+  { const P = kg.attributes.position, C = new Float32Array(P.count * 3), steel = new THREE.Color(0xc9ccd2), wrap = new THREE.Color(0x231616), gold = new THREE.Color(0x8a6a2a), cc = new THREE.Color();
+    for (let i = 0; i < P.count; i++) { const x = P.getX(i); cc.copy(x > 0.45 ? wrap : x > 0.36 ? gold : steel); C.set([cc.r, cc.g, cc.b], i * 3); }
+    kg.setAttribute('color', new THREE.BufferAttribute(C, 3)); }
+  const kat = new THREE.Mesh(kg, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.28, fog: false }));
+  const KS = 0.62; kat.scale.setScalar(KS); kat.rotation.z = -Math.PI / 2; kat.position.y = 0.65 * KS;
+  katanaSwing.add(kat);
   magGeo = G2.magazine; magGeo.computeVertexNormals(); magGeo.center();
   buildProps({
     pines: { hi: G2.pines_hi, lo: G2.pines_lo }, mossy: { hi: G2.mossy_hi, lo: G2.mossy_lo }, sentinels: { hi: G2.sentinels_hi, lo: G2.sentinels_lo },
@@ -400,6 +425,7 @@ function newGame() {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
     mag: CFG.magSize, reserve: Math.round(CFG.startReserve * DIFFICULTY[settings.difficulty].ammo), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
+    weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
     recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false,
   };
@@ -422,6 +448,7 @@ function nextWave() {
   const s = G.stats;
   banner(`WAVE ${G.wave}${s.boss ? '<br><small>⚠ 거대 모모 출현</small>' : ''}<br><small>귀신 ${s.count}마리 · 체력 ${s.hp} · 속도 ${s.speed.toFixed(1)}</small>`, 4);
   sfx.wave();
+  speak(s.boss ? `웨이브 ${G.wave}. 거대 모모가 나타난다` : `웨이브 ${G.wave}`);
 }
 
 function spawnEnemy(boss = false) {
@@ -443,7 +470,7 @@ function spawnEnemy(boss = false) {
     mesh, mat, boss, scale, hp, maxHp: hp,
     speed: (boss ? s.speed * 0.72 : s.speed) * (0.9 + Math.random() * 0.2),
     dmg: boss ? s.dmg * 2.2 : s.dmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
-    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8,
+    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, stun: 0, backoff: 0,
   };
   enemies.push(e);
   if (Math.random() < 0.5 || boss) sfx.scream(mesh.position, boss ? 0.5 : 1);
@@ -552,6 +579,7 @@ function endGame(win) {
   ui.hud.classList.add('hidden'); showTouch(false);
   menu.show('over', { replace: true });
   $('overtitle').textContent = win ? '생존 성공' : '사망';
+  speak(win ? '생존 성공. 해가 뜬다' : '사망'); setMusicMode('menu');
   $('overtitle').style.color = win ? '#4e6' : '#c11';
   const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
   $('overstats').innerHTML = `도달 웨이브 <b>${G.wave} / ${CFG.waves}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
@@ -588,7 +616,7 @@ function resumeGame() {
   showTouch(IS_TOUCH); lock();
 }
 function startGame() {
-  AC?.resume(); startWind();
+  AC?.resume(); startWind(); initMusic(AC); setMusicMode('calm'); stopSpeech();
   if (menuMomo) scene.remove(menuMomo);
   applyGraphics();
   clearInput(); resetToggles();
@@ -599,7 +627,7 @@ function startGame() {
 }
 function toMainMenu() {
   document.exitPointerLock?.();
-  clearWorld(); G = null; mode = 'menu';
+  clearWorld(); G = null; mode = 'menu'; setMusicMode('menu');
   ui.hud.classList.add('hidden'); showTouch(false);
   if (menuMomo) scene.add(menuMomo);
   menu.show('menu', { replace: true });
@@ -618,6 +646,7 @@ menu.onBack('pause', () => { if (G && G.paused) { resumeGame(); } });
 menu.setOnChange(key => {
   if (['quality', 'fov', 'showFps'].includes(key)) applyGraphics();
   if (key === 'volume' && master) master.gain.value = settings.volume;
+  if (key === 'music') setMusicVolume(settings.music);
   if (key === 'quality') menu.renderDevices();
 });
 // 일시정지 화면에서 '설정'을 닫으면 일시정지로 돌아가도록 back()이 처리. 일시정지 자체를 닫으면 재개.
@@ -643,15 +672,17 @@ let introT = 0, introDone = false;
 const introCurve = new THREE.CatmullRomCurve3([
   new THREE.Vector3(-230, 150, 260), new THREE.Vector3(-120, 90, 150), new THREE.Vector3(-40, 40, 70), new THREE.Vector3(-8, 8, 22), new THREE.Vector3(-2.5, 3.2, 7.5),
 ]);
-const introLines = [[0.6, 3.0, '깊은 산속, 새벽 3시 13분'], [3.4, 5.6, '그것들이 내려온다']];
+const introLines = [[0.6, 3.2, '깊은 산속, 새벽 3시 13분', '깊은 산속, 새벽 세 시 십삼 분'], [3.4, 5.9, '그것들이 내려온다', '그것들이, 내려온다']];
+let introSpoken = 0;
 function enterIntro() {
-  AC?.resume(); startWind();
+  AC?.resume(); startWind(); initMusic(AC); setMusicMode('menu'); introSpoken = 0;
   mode = 'intro'; introT = 0; introDone = false;
   menu.hideAll(); $('intro').classList.remove('hidden');
 }
 function endIntro() {
   if (mode !== 'intro') return;
   $('intro').classList.add('hidden'); $('introtitle').classList.remove('show'); $('introtext').classList.remove('show');
+  if (introT < 6.2) stopSpeech();
   mode = 'menu'; menu.show('menu', { replace: true });
 }
 function updateIntro(dt) {
@@ -664,11 +695,16 @@ function updateIntro(dt) {
   camera.fov = 60; camera.updateProjectionMatrix();
   const line = introLines.find(l => introT >= l[0] && introT < l[1]);
   const tx = $('introtext');
-  if (line) { if (tx.textContent !== line[2]) tx.textContent = line[2]; tx.classList.add('show'); } else tx.classList.remove('show');
+  if (line) {
+    if (tx.textContent !== line[2]) tx.textContent = line[2]; tx.classList.add('show');
+    const idx = introLines.indexOf(line) + 1;
+    if (introSpoken < idx) { introSpoken = idx; speak(line[3], { rate: 0.8, pitch: 0.5 }); } // 자막 읽기
+  } else tx.classList.remove('show');
   if (menuMomo) { menuMomo.rotation.y = introT > 6.2 ? 0 : Math.PI; } // 등지고 있다가 6.2초에 돌아봄
   if (introT > 6.2 && !introDone) {
     introDone = true; sfx.scream(new THREE.Vector3(0, 2, 0), 0.85); G_shakeIntro = 0.6;
     $('introtitle').classList.add('show');
+    setTimeout(() => { if (mode === 'intro') speak('모모. 산 속의 열여덟 웨이브', { rate: 0.75, pitch: 0.4, interrupt: false }); }, 700);
     const f = $('introflash'); f.style.transition = 'none'; f.style.opacity = 0.75;
     requestAnimationFrame(() => { f.style.transition = 'opacity 1.2s'; f.style.opacity = 0; });
   }
@@ -756,7 +792,7 @@ function updatePlayer(dt) {
   camera.rotation.set(player.pitch, player.yaw, 0);
 
   // 조준 / 총 위치
-  G.ads += ((input.aim && G.reloading <= 0 && !sprinting ? 1 : 0) - G.ads) * Math.min(1, dt * 12);
+  G.ads += ((input.aim && G.weapon === 'gun' && G.switchT <= 0 && G.reloading <= 0 && !sprinting ? 1 : 0) - G.ads) * Math.min(1, dt * 12);
   const targetFov = settings.fov * (1 - 0.3 * G.ads);
   if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
   gunRoot.position.lerpVectors(HIP, ADS, G.ads);
@@ -771,6 +807,13 @@ function updatePlayer(dt) {
     const p = 1 - G.reloading / CFG.reloadTime, a = Math.sin(p * Math.PI);
     gunKick.rotation.x -= a * 0.6; gunKick.rotation.z = a * 0.4; gunKick.position.y -= a * 0.12;
   } else gunKick.rotation.z = 0;
+  // 무기 교체 중: 내렸다가 올림
+  const sw = G.switchT > 0 ? Math.sin((G.switchT / SWITCH_T) * Math.PI) : 0;
+  gunRoot.position.y -= sw * 0.35;
+  gunRoot.visible = G.weapon === 'gun';
+  katanaRoot.visible = G.weapon === 'katana';
+  katanaRoot.position.set(0.3 + Math.cos(G.bob) * 0.015 * Math.min(1, hs / 5), -0.34 + bobY * 0.6 - sw * 0.45 + (sprinting ? -0.05 : 0), -0.48);
+  poseKatana(sprinting);
 
   mist.position.set(Math.round(player.pos.x / 40) * 40, player.pos.y, Math.round(player.pos.z / 40) * 40);
   if (AC) {
@@ -780,7 +823,69 @@ function updatePlayer(dt) {
   }
 }
 
+// ── 카타나 ──
+const SWITCH_T = 0.35, KATANA = { dmg: 80, range: 2.7, arc: 1.15, dur: 0.42, slowDur: 0.7, sta: 8 };
+const KEY = [ // [진행도, rotX, rotZ, posX] 베기 키프레임
+  [0, -0.35, 0.25, 0], [0.22, 0.35, -0.95, 0.06], [0.5, -1.35, 1.45, -0.22], [0.62, -1.4, 1.55, -0.24], [1, -0.35, 0.25, 0],
+];
+function poseKatana(sprinting) {
+  let rx = -0.35, rz = 0.25, px = 0;
+  if (G.swingT >= 0) {
+    const p = G.swingT;
+    for (let i = 0; i < KEY.length - 1; i++) if (p >= KEY[i][0] && p <= KEY[i + 1][0]) {
+      const a = KEY[i], b = KEY[i + 1], t0 = (p - a[0]) / (b[0] - a[0]), t = t0 * t0 * (3 - 2 * t0);
+      rx = a[1] + (b[1] - a[1]) * t; rz = a[2] + (b[2] - a[2]) * t; px = a[3] + (b[3] - a[3]) * t;
+    }
+  } else if (sprinting) { rx = 0.3; rz = 0.9; }
+  katanaSwing.rotation.set(rx, 0, rz); katanaSwing.position.x = px;
+}
+function switchWeapon(to) {
+  if (to === G.weapon || G.switchT > 0) return;
+  G.weapon = to; G.switchT = SWITCH_T; G.swingT = -1; G.reloading = 0; G.ads = 0;
+  sfx.click(to === 'katana' ? 2400 : 900, .2);
+}
+const _mf = new THREE.Vector3(), _mt = new THREE.Vector3();
+function meleeHit() {
+  camera.getWorldDirection(_mf); _mf.y = 0; _mf.normalize();
+  let hits = 0;
+  for (const e of enemies) {
+    if (e.dying) continue;
+    hitCenter(e, HITBOX[1], _mt);
+    const dx = _mt.x - camera.position.x, dz = _mt.z - camera.position.z, d = Math.hypot(dx, dz);
+    if (d > KATANA.range + e.scale * 0.6) continue;
+    if (Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1)))) > KATANA.arc) continue;
+    e.hp -= KATANA.dmg; e.flash = 0.12; hits++;
+    if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
+    burst(_mt, 0x881111, 10, 5);
+    if (e.hp <= 0) killEnemy(e, false);
+  }
+  if (hits) { sfx.slash(); hitMarker(false); rumble(0.6, 0.4, 90); G.shake = Math.max(G.shake, 0.12); G.hits++; }
+}
+function updateMelee(dt) {
+  if (G.swingT >= 0) {
+    const dur = G.swingSlow ? KATANA.slowDur : KATANA.dur;
+    const prev = G.swingT; G.swingT += dt / dur;
+    if (prev < 0.4 && G.swingT >= 0.4) meleeHit();
+    if (G.swingT >= 1) G.swingT = -1;
+  } else if (input.fire && G.switchT <= 0) {
+    G.swingT = 0; G.shots++;
+    G.swingSlow = G.sta < KATANA.sta || G.exhausted; // 스태미나 부족하면 느리게 벰
+    if (!G.swingSlow) { G.sta -= KATANA.sta; G.staCd = D().staDelay; }
+    sfx.swing();
+  }
+}
+
 function updateWeapon(dt) {
+  if (input.weapon) switchWeapon(G.weapon === 'gun' ? 'katana' : 'gun');
+  if (input.pick) switchWeapon(input.pick === 1 ? 'gun' : 'katana');
+  if (G.switchT > 0) G.switchT = Math.max(0, G.switchT - dt);
+  if (G.weapon === 'katana') {
+    if (flash.visible) flash.visible = false;
+    flashLight.intensity = 0;
+    if (G.switchT <= 0 || G.swingT >= 0) updateMelee(dt);
+    return;
+  }
+  if (G.switchT > 0) return;
   if (G.fireCd > 0) G.fireCd -= dt;
   if (G.reloading > 0) {
     G.reloading -= dt;
@@ -838,7 +943,9 @@ function updateEnemies(dt) {
     const reach = 1.1 + e.scale * 0.55;
     // 멀면 빠르게 몰려오고(따라잡기), 가까우면 덮치듯 가속
     const rush = dist > 45 ? 1.9 : dist > 25 ? 1.3 : dist < 10 ? 1.35 : 1;
-    const sp = dist > reach * 0.8 ? e.speed * rush : 0;
+    let sp = dist > reach * 0.8 ? e.speed * rush : 0;
+    // 때린 직후(또는 칼에 맞은 직후) 잠시 멈춰서 뒤로 물러났다가 다시 덮침
+    if (e.stun > 0) { e.stun -= dt; sp = -e.backoff; }
     // 지그재그로 흔들리며 다가옴 (가까울수록 곧장)
     const wob = Math.sin(G.time * 2.2 + e.phase) * 0.35 * Math.min(1, dist / 15);
     m.position.x += (vx - vz * wob) * sp * dt; m.position.z += (vz + vx * wob) * sp * dt;
@@ -854,6 +961,7 @@ function updateEnemies(dt) {
     e.atkCd -= dt;
     if (dist < reach && Math.abs(pp.y - m.position.y) < 3 && e.atkCd <= 0) {
       hurt(e.dmg); e.atkCd = e.boss ? 1.4 : 1.0;
+      e.stun = 0.8; e.backoff = 1.6; // 0.8초 멈칫 (살짝 물러남)
       if (G.over) return;
     }
     // 피격 / 등장 효과
@@ -893,6 +1001,7 @@ function updateWaves(dt) {
       G.reserve = Math.min(CFG.reserveMax, G.reserve + ammo);
       G.score += 250 * G.wave;
       banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} 탄약</small>`, 2.5);
+      speak(`웨이브 ${G.wave} 클리어`);
       setTimeout(() => { if (!G.over && G.state === 'cleared') nextWave(); }, 2600);
       G.state = 'cleared';
     }
@@ -905,8 +1014,10 @@ function updateHUD(dt) {
   ui.enemies.textContent = G.state === 'intermission' ? `다음 웨이브까지 ${Math.ceil(G.timer)}초` : `남은 귀신 ${left}`;
   ui.hp.style.width = `${G.hp}%`; ui.hpt.textContent = Math.ceil(G.hp);
   ui.st.style.width = `${G.sta}%`; ui.stt.textContent = Math.floor(G.sta); ui.st.classList.toggle('tired', G.exhausted);
-  ui.mag.textContent = G.mag; ui.mag.classList.toggle('low', G.mag <= 7); ui.reserve.textContent = G.reserve;
-  ui.reloadtip.textContent = G.reloading > 0 ? '재장전 중…' : G.mag === 0 ? (G.reserve > 0 ? 'R 재장전' : '탄약 없음!') : G.mag <= 7 && G.reserve > 0 ? 'R 재장전' : '';
+  const melee = G.weapon === 'katana';
+  $('ammo').classList.toggle('melee', melee);
+  ui.mag.textContent = melee ? '카타나' : G.mag; ui.mag.classList.toggle('low', !melee && G.mag <= 7); ui.reserve.textContent = G.reserve;
+  ui.reloadtip.textContent = melee ? `탄약 ${G.mag} / ${G.reserve}` : G.reloading > 0 ? '재장전 중…' : G.mag === 0 ? (G.reserve > 0 ? 'R 재장전' : '탄약 없음!') : G.mag <= 7 && G.reserve > 0 ? 'R 재장전' : '';
   ui.score.textContent = Math.floor(G.score);
   let near = Infinity; for (const e of enemies) if (!e.dying) near = Math.min(near, e.mesh.position.distanceTo(player.pos));
   ui.compass.textContent = near < Infinity ? `가장 가까운 귀신 ${Math.round(near)}m` : '';
@@ -965,7 +1076,11 @@ function frame() {
     if (camera.fov !== 60) { camera.fov = 60; camera.updateProjectionMatrix(); }
     if (menuMomo) menuMomo.rotation.y = Math.atan2(camera.position.x, camera.position.z);
   }
-  gunRoot.visible = mode === 'play';
+  if (mode !== 'play') { gunRoot.visible = false; katanaRoot.visible = false; }
+  if (mode === 'play' && G && !G.over) {
+    let near = 0; for (const e of enemies) if (!e.dying) near = Math.max(near, 1 - Math.min(1, e.mesh.position.distanceTo(player.pos) / 40));
+    setMusicMode(G.state === 'fight' ? 'fight' : 'calm'); updateMusic(dt, Math.min(1, 0.25 + near * 0.75));
+  } else updateMusic(dt, 0);
   updateProps();
   updateFx(dt);
   renderer.render(scene, camera);
@@ -1003,4 +1118,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
+window.__game = { switchWeapon, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
