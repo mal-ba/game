@@ -180,3 +180,5 @@ button { font-family: inherit; }
 
 #ammo.melee b { font-size: 34px; color: #ddd; }
 #ammo.melee span, #ammo.melee em { display: none; }
+#pickup { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 18px; color: #fc6; text-shadow: 0 0 6px #000; opacity: 0; transition: opacity .25s; }
+#pickup.show { opacity: 1; }

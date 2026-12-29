@@ -15,7 +15,7 @@ const CFG = {
   stamina: 100,
   walk: 5.5, sprint: 9.5, jumpV: 6.2, gravity: 20, eye: 1.7,
   sprintDrain: 22, jumpCost: 15, staRegen: 18, staDelay: 0.8, exhaustedUntil: 25,
-  magSize: 30, startReserve: 150, reserveMax: 360, reloadTime: 2.3,
+  magSize: 30, startReserve: 150, reserveMax: 300, reloadTime: 2.3,
   fireInterval: 0.1, dmg: 28, headMul: 2.5, range: 300,
   arenaR: 260,
 };
@@ -329,9 +329,21 @@ katanaRoot.visible = false;
 const muzzle = new THREE.Object3D();
 let flash, flashLight;
 
+// 모모 모델의 오른쪽 들어 올린 팔(손가락 든 팔)을 삼각형 단위로 잘라냄
+// 모델 좌표(바닥 y=0, 정면 +Z): 몸통 반폭은 약 0.25, 팔은 x>0.27 · y>0.62 · z>0.15 영역
+function removeArm(geo) {
+  const P = geo.attributes.position, src = geo.index.array, keep = [];
+  for (let i = 0; i < src.length; i += 3) {
+    const a = src[i], b = src[i + 1], c = src[i + 2];
+    const x = (P.getX(a) + P.getX(b) + P.getX(c)) / 3, y = (P.getY(a) + P.getY(b) + P.getY(c)) / 3, z = (P.getZ(a) + P.getZ(b) + P.getZ(c)) / 3;
+    if (x > 0.27 && y > 0.62 && z > 0.15) continue;
+    keep.push(a, b, c);
+  }
+  geo.setIndex(keep);
+}
 async function loadAssets() {
   const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
-  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=8`)));
+  const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=9`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
   // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
@@ -379,7 +391,7 @@ async function loadAssets() {
   // 귀신
   momo.scene.traverse(o => { if (o.isMesh) momoGeoHi = o.geometry; });
   momoLow.scene.traverse(o => { if (o.isMesh) momoGeoLow = o.geometry; });
-  for (const g2 of [momoGeoHi, momoGeoLow]) { g2.computeVertexNormals(); g2.computeBoundingSphere(); }
+  for (const g2 of [momoGeoHi, momoGeoLow]) { removeArm(g2); g2.computeVertexNormals(); g2.computeBoundingSphere(); }
   momoGeo = QUALITY[settings.quality].lowModel ? momoGeoLow : momoGeoHi;
 }
 
@@ -433,6 +445,11 @@ function newGame() {
   nextWave();
 }
 
+// 탄약 획득 알림은 웨이브 배너와 따로 표시 (배너를 덮어쓰지 않게)
+function pickupToast(text) {
+  const el = $('pickup'); el.textContent = text; el.classList.add('show');
+  clearTimeout(pickupToast.t); pickupToast.t = setTimeout(() => el.classList.remove('show'), 1200);
+}
 function banner(html, dur = 2.5) {
   ui.banner.innerHTML = html; ui.banner.classList.add('show');
   clearTimeout(banner.t); banner.t = setTimeout(() => ui.banner.classList.remove('show'), dur * 1000);
@@ -988,9 +1005,11 @@ function updatePickups(dt) {
     p.mesh.rotation.y += dt * 2; p.mesh.position.y = heightAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
     p.mesh.visible = p.life > 6 || Math.sin(G.time * 20) > 0;
     const d = Math.hypot(p.mesh.position.x - player.pos.x, p.mesh.position.z - player.pos.z);
+    // 예비 탄약이 최대(300)면 줍지 않고 바닥에 남겨둠
+    if (d < 1.8 && G.reserve >= CFG.reserveMax) { if (!pickupToast.t || !$('pickup').classList.contains('show')) pickupToast('예비 탄약 가득 (최대 300)'); if (p.life > 0) continue; }
     if (d < 1.8 || p.life <= 0) {
       if (d < 1.8) {
-        G.reserve = Math.min(CFG.reserveMax, G.reserve + p.amount); banner(`<small>+${p.amount} 탄약</small>`, 1);
+        const got = Math.min(p.amount, CFG.reserveMax - G.reserve); G.reserve += got; pickupToast(`+${got} 탄약${G.reserve >= CFG.reserveMax ? ' (최대 300)' : ''}`);
         sfx.pickup();
       }
       scene.remove(p.mesh); pickups.splice(i, 1);
@@ -1126,4 +1145,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { switchWeapon, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
+window.__game = { switchWeapon, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame };
