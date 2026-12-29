@@ -18,6 +18,10 @@ const CFG = {
   magSize: 30, startReserve: 150, reserveMax: 300, reloadTime: 2.3,
   fireInterval: 0.1, dmg: 28, headMul: 2.5, range: 300,
   arenaR: 260,
+  // 보스 (모델: 할로우 매트론). size는 일반 귀신 평균 크기(1.22) 대비 배율, hp/dmg/speed는 그 웨이브 일반 귀신 대비
+  normalScale: 1.22,
+  bossMid: { size: 2, hp: 8, dmg: 2.2, speed: 0.72 },        // 6·12 웨이브 중간보스: 일반의 2배
+  bossFinal: { size: 2 * 2.5, hp: 12, dmg: 2.8, speed: 0.62 }, // 18 웨이브 최종보스: 중간보스의 2.5배
 };
 // 웨이브별 괴물 스탯: 갈수록 체력↑ 속도↑
 const waveStats = (w) => ({
@@ -26,7 +30,7 @@ const waveStats = (w) => ({
   hp: 50 + (w - 1) * 22,
   speed: 3.4 + (w - 1) * 0.34,
   dmg: 8 + w * 0.7,
-  boss: w % 6 === 0,
+  boss: w === 18 ? 'final' : w % 6 === 0 ? 'mid' : false,
   blink: w >= 7, // 7웨이브부터 가까운 거리에서도 순간이동
 });
 
@@ -317,9 +321,10 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 10 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 13 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
+let matronGeo = null, matronGeoHi = null, matronGeoLow = null, eyeTex = null;
 const gunRoot = new THREE.Group(); camera.add(gunRoot);
 const gunKick = new THREE.Group(); gunRoot.add(gunKick);
 // 카타나 뷰모델: katanaRoot(위치/흔들림) → katanaSwing(베기 애니메이션 회전) → 메시
@@ -354,7 +359,7 @@ function makeIcon(geo, id, tilt) {
   r.dispose(); r.forceContextLoss?.();
 }
 async function loadAssets() {
-  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo'];
   const loaded = await Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`)));
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
@@ -407,6 +412,14 @@ async function loadAssets() {
   momoLow.scene.traverse(o => { if (o.isMesh) momoGeoLow = o.geometry; });
   for (const g2 of [momoGeoHi, momoGeoLow]) { removeArm(g2); g2.computeVertexNormals(); g2.computeBoundingSphere(); }
   momoGeo = QUALITY[settings.quality].lowModel ? momoGeoLow : momoGeoHi;
+  // 보스: 할로우 매트론 (참고 이미지를 정면 투영해 정점 색을 구운 모델, tools/bake_matron.py)
+  matronGeoHi = G2.matron_hi; matronGeoLow = G2.matron_lo;
+  for (const g2 of [matronGeoHi, matronGeoLow]) { g2.computeVertexNormals(); g2.computeBoundingSphere(); }
+  matronGeo = QUALITY[settings.quality].lowModel ? matronGeoLow : matronGeoHi;
+  { const c2 = document.createElement('canvas'); c2.width = c2.height = 64; const x2 = c2.getContext('2d');
+    const gr2 = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr2.addColorStop(0, 'rgba(255,230,170,1)'); gr2.addColorStop(.25, 'rgba(255,120,40,.85)'); gr2.addColorStop(1, 'rgba(120,0,0,0)');
+    x2.fillStyle = gr2; x2.fillRect(0, 0, 64, 64); eyeTex = new THREE.CanvasTexture(c2); }
 }
 
 // ───────────────────────── 이펙트 ─────────────────────────
@@ -478,17 +491,24 @@ function nextWave() {
   G.state = 'intermission';
   G.timer = G.wave === 1 ? 3 : 7;
   const s = G.stats;
-  banner(`WAVE ${G.wave}${s.boss ? '<br><small>⚠ 거대 모모 출현</small>' : ''}<br><small>귀신 ${s.count}마리 · 체력 ${s.hp} · 속도 ${s.speed.toFixed(1)}</small>`, 4);
+  const bossMsg = s.boss === 'final' ? '⚠ 최종보스 · 할로우 매트론' : s.boss ? '⚠ 중간보스 · 할로우 매트론' : '';
+  banner(`WAVE ${G.wave}${bossMsg ? `<br><small>${bossMsg}</small>` : ''}<br><small>귀신 ${s.count}마리 · 체력 ${s.hp} · 속도 ${s.speed.toFixed(1)}</small>`, 4);
   sfx.wave();
-  speak(s.boss ? `웨이브 ${G.wave}. 거대 모모가 나타난다` : `웨이브 ${G.wave}`);
+  speak(s.boss === 'final' ? `마지막 웨이브. 할로우 매트론이 깨어난다` : s.boss ? `웨이브 ${G.wave}. 할로우 매트론이 나타난다` : `웨이브 ${G.wave}`);
 }
 
 function spawnEnemy(boss = false) {
-  const s = G.stats;
-  const mat = new THREE.MeshStandardMaterial({ color: boss ? 0xa8aaa6 : 0xc9cbc6, roughness: 0.85, metalness: 0, emissive: 0x000000, transparent: true, opacity: 1 });
-  const mesh = new THREE.Mesh(momoGeo, mat);
-  const scale = boss ? 2.6 : 1.15 + Math.random() * 0.15;
+  const s = G.stats, B = boss === 'final' ? CFG.bossFinal : boss ? CFG.bossMid : null;
+  const mat = B
+    ? new THREE.MeshStandardMaterial({ vertexColors: true, color: new THREE.Color(1.7, 1.7, 1.7), roughness: 0.9, metalness: 0, emissive: 0x000000, transparent: true, opacity: 1 }) // 밤에도 보이게 밝게
+    : new THREE.MeshStandardMaterial({ color: 0xc9cbc6, roughness: 0.85, metalness: 0, emissive: 0x000000, transparent: true, opacity: 1 });
+  const mesh = new THREE.Mesh(B ? matronGeo : momoGeo, mat);
+  const scale = B ? CFG.normalScale * B.size : 1.15 + Math.random() * 0.15;
   mesh.scale.setScalar(scale);
+  if (B) { // 가슴의 눈이 어둠 속에서 빛남
+    const eye = new THREE.Sprite(new THREE.SpriteMaterial({ map: eyeTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    eye.position.copy(MATRON_EYE); eye.scale.setScalar(0.22); mesh.add(eye); mesh.userData.eye = eye;
+  }
   let x, z;
   for (let i = 0; i < 20; i++) {
     const a = Math.random() * Math.PI * 2, r = 30 + Math.random() * 25;
@@ -497,11 +517,11 @@ function spawnEnemy(boss = false) {
   }
   mesh.position.set(x, heightAt(x, z), z);
   scene.add(mesh);
-  const hp = boss ? s.hp * 8 : s.hp;
+  const hp = Math.round(B ? s.hp * B.hp : s.hp);
   const e = {
-    mesh, mat, boss, scale, hp, maxHp: hp,
-    speed: (boss ? s.speed * 0.72 : s.speed) * (0.9 + Math.random() * 0.2),
-    dmg: boss ? s.dmg * 2.2 : s.dmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
+    mesh, mat, boss, scale, hp, maxHp: hp, hb: B ? HITBOX_MATRON : HITBOX,
+    speed: (B ? s.speed * B.speed : s.speed) * (0.9 + Math.random() * 0.2),
+    dmg: B ? s.dmg * B.dmg : s.dmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
     blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, stun: 0, backoff: 0,
   };
   enemies.push(e);
@@ -514,6 +534,15 @@ const HITBOX = [
   { o: new THREE.Vector3(0, 0.98, 0.42), r: 0.48, head: false },
   { o: new THREE.Vector3(0, 0.42, 0.05), r: 0.38, head: false },
 ];
+// 할로우 매트론 (스케일 1 기준 높이 1.72, 폭 1.9, 정면 +Z): 머리(가면 셋) · 가슴 눈 · 골반 · 좌우 팔
+const HITBOX_MATRON = [
+  { o: new THREE.Vector3(0.1, 1.36, 0.18), r: 0.2, head: true },
+  { o: new THREE.Vector3(0.1, 0.92, 0.08), r: 0.34, head: false },
+  { o: new THREE.Vector3(0, 0.45, 0), r: 0.4, head: false },
+  { o: new THREE.Vector3(-0.58, 1.0, 0.1), r: 0.3, head: false },
+  { o: new THREE.Vector3(0.6, 0.95, 0.1), r: 0.3, head: false },
+];
+const MATRON_EYE = new THREE.Vector3(0.11, 0.89, 0.3);
 const _v = new THREE.Vector3(), _c = new THREE.Vector3();
 function raySphere(ro, rd, c, r) {
   _v.subVectors(ro, c); const b = _v.dot(rd), cc = _v.dot(_v) - r * r, h = b * b - cc;
@@ -552,7 +581,7 @@ function shoot() {
   const th = terrainHit(ro, rd, CFG.range); if (th > 0) best = th;
   for (const e of enemies) {
     if (e.dying) continue;
-    for (const hb of HITBOX) {
+    for (const hb of e.hb) {
       const t = raySphere(ro, rd, hitCenter(e, hb, _c), hb.r * e.scale);
       if (t > 0 && t < best) { best = t; bestE = e; bestHead = hb.head; }
     }
@@ -697,6 +726,7 @@ function applyGraphics() {
   updateProps(true);
   mist.visible = q.mist;
   if (momoGeoHi) momoGeo = q.lowModel ? momoGeoLow : momoGeoHi;
+  if (matronGeoHi) matronGeo = q.lowModel ? matronGeoLow : matronGeoHi;
   ui.fps.classList.toggle('hidden', !settings.showFps);
 }
 
@@ -885,7 +915,7 @@ function meleeHit() {
   let best = null, bestScore = Infinity;
   for (const e of enemies) {
     if (e.dying) continue;
-    hitCenter(e, HITBOX[1], _mt);
+    hitCenter(e, e.hb[1], _mt);
     const dx = _mt.x - camera.position.x, dz = _mt.z - camera.position.z, d = Math.hypot(dx, dz);
     if (d > KATANA.range + e.scale * KATANA.rangeScale) continue;
     const ang = Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1))));
@@ -894,7 +924,7 @@ function meleeHit() {
     if (score < bestScore) { bestScore = score; best = e; }
   }
   if (!best) return;
-  const e = best; hitCenter(e, HITBOX[1], _mt);
+  const e = best; hitCenter(e, e.hb[1], _mt);
   e.hp -= KATANA.dmg; e.flash = 0.12;
   if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
   burst(_mt, 0x881111, 10, 5);
@@ -958,8 +988,9 @@ function updateEnemies(dt) {
     if (e.dying > 0) {
       e.dying -= dt;
       m.position.y -= dt * 1.5; m.scale.y = e.scale * Math.max(0.05, e.dying / 0.9); e.mat.opacity = Math.max(0, e.dying / 0.9);
+      if (m.userData.eye) m.userData.eye.material.opacity = e.mat.opacity;
       e.mat.emissive.setRGB(0.6, 0, 0);
-      if (e.dying <= 0) { scene.remove(m); e.mat.dispose(); enemies.splice(i, 1); }
+      if (e.dying <= 0) { scene.remove(m); e.mat.dispose(); m.userData.eye?.material.dispose(); enemies.splice(i, 1); }
       continue;
     }
     const dx = pp.x - m.position.x, dz = pp.z - m.position.z, dist = Math.hypot(dx, dz);
@@ -980,7 +1011,7 @@ function updateEnemies(dt) {
       const ox = m.position.x - o.mesh.position.x, oz = m.position.z - o.mesh.position.z, od = Math.hypot(ox, oz), min = (e.scale + o.scale) * 0.55;
       if (od < min && od > 0.01) { vx += ox / od * (min - od) * 1.5; vz += oz / od * (min - od) * 1.5; }
     }
-    const reach = 1.1 + e.scale * 0.55;
+    const reach = 1.1 + e.scale * (e.boss ? 0.7 : 0.55); // 매트론은 팔이 넓음
     // 멀면 빠르게 몰려오고(따라잡기), 가까우면 덮치듯 가속
     const rush = dist > 45 ? 1.9 : dist > 25 ? 1.3 : dist < 10 ? 1.35 : 1;
     let sp = dist > reach * 0.8 ? e.speed * rush : 0;
@@ -1010,7 +1041,7 @@ function updateEnemies(dt) {
     e.mat.transparent = e.fadeIn < 1;
     e.flash -= dt;
     if (e.flash > 0) e.mat.emissive.setRGB(0.9, 0.1, 0.1);
-    else { const pulse = 0.012 + 0.012 * Math.sin(G.time * 4 + e.phase); e.mat.emissive.setRGB(pulse * (e.boss ? 2 : 1), 0, 0); }
+    else { const pulse = 0.012 + 0.012 * Math.sin(G.time * 4 + e.phase); e.boss ? e.mat.emissive.setRGB(pulse * 0.25, pulse * 0.1, pulse * 0.3) : e.mat.emissive.setRGB(pulse, 0, 0); } // 매트론은 붉은 기 없이 보랏빛
   }
 }
 
@@ -1142,7 +1173,7 @@ function updateAimAssist() {
   camera.getWorldDirection(_fw);
   for (const e of enemies) {
     if (e.dying) continue;
-    hitCenter(e, HITBOX[1], _to).sub(camera.position);
+    hitCenter(e, e.hb[1], _to).sub(camera.position);
     const d = _to.length(); if (d > 90) continue;
     const ang = Math.acos(Math.min(1, _to.dot(_fw) / d));
     if (ang < Math.atan2(1.0 * e.scale, d) + 0.02) { input.aimAssistOn = true; break; }
