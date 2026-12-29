@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { settings, freshSettings, saveSettings, DIFFICULTY, QUALITY } from './settings.js';
+import { input, initInput, pollInput, showTouch, rumble, clearInput, resetToggles, setPadListener, getPad, touchActive } from './input.js';
+import * as menu from './menu.js';
+
+const IS_TOUCH = matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
+if (freshSettings && IS_TOUCH) { settings.quality = 'low'; saveSettings(); }
 
 // ───────────────────────── 설정 ─────────────────────────
 const CFG = {
@@ -79,9 +85,9 @@ scene.add(moon);
   const g = new THREE.SphereGeometry(1200, 32, 16);
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: new THREE.Color(0x121a30) }, bot: { value: FOG } },
+    uniforms: { top: { value: new THREE.Color(0x141b2e) }, bot: { value: new THREE.Color(0x3b4660) } },
     vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: 'uniform vec3 top, bot; varying vec3 p; void main(){ float t = smoothstep(0.0, 0.6, p.y); float st = step(0.9985, fract(sin(dot(floor(p*400.), vec3(12.9898,78.233,37.719)))*43758.5453)) * smoothstep(0.1,0.4,p.y); gl_FragColor = vec4(mix(bot, top, t) + st*0.6, 1.); }',
+    fragmentShader: 'uniform vec3 top, bot; varying vec3 p; void main(){ float t = smoothstep(0.0, 0.6, p.y); float st = step(0.9985, fract(sin(dot(floor(p*400.), vec3(12.9898,78.233,37.719)))*43758.5453)) * smoothstep(0.1,0.4,p.y); gl_FragColor = vec4(mix(bot, top, t) + st*0.6, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
   });
   const sky = new THREE.Mesh(g, m); sky.renderOrder = -1; camera.add(sky);
   // 달
@@ -118,6 +124,7 @@ scene.add(moon);
 
 // 나무 / 바위 (인스턴싱) + 충돌 그리드
 const treeGrid = new Map();
+let treesIM, treesTotal = 0, rocksIM;
 const gridKey = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
 {
   const parts = [];
@@ -146,9 +153,9 @@ const gridKey = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.random() * 6.28);
     m.compose(p.set(x, h - 0.2, z), q, s.set(sc, sc * (0.85 + Math.random() * 0.4), sc));
     im.setMatrixAt(n++, m);
-    const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: 0.35 * sc + 0.3 });
+    const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: 0.35 * sc + 0.3, i: n - 1, t: 1 });
   }
-  im.count = n; scene.add(im);
+  im.count = n; scene.add(im); treesIM = im; treesTotal = n;
 
   const rockG = new THREE.IcosahedronGeometry(1, 0);
   const rocks = new THREE.InstancedMesh(rockG, new THREE.MeshLambertMaterial({ color: 0x55565a, flatShading: true }), 500);
@@ -158,9 +165,9 @@ const gridKey = (x, z) => `${Math.floor(x / 8)},${Math.floor(z / 8)}`;
     q.setFromEuler(new THREE.Euler(Math.random() * 3, Math.random() * 3, Math.random() * 3));
     m.compose(p.set(x, heightAt(x, z) + sc * 0.2, z), q, s.set(sc * (1 + Math.random()), sc * 0.7, sc));
     rocks.setMatrixAt(i, m);
-    if (sc > 1.2) { const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: sc * 1.1 }); }
+    if (sc > 1.2) { const k = gridKey(x, z); if (!treeGrid.has(k)) treeGrid.set(k, []); treeGrid.get(k).push({ x, z, r: sc * 1.1, i, t: 0 }); }
   }
-  scene.add(rocks);
+  scene.add(rocks); rocksIM = rocks;
 }
 function mergeGeos(list) {
   let total = 0; list.forEach(g => total += g.attributes.position.count);
@@ -183,7 +190,7 @@ const mist = (() => {
 // ───────────────────────── 오디오 (합성) ─────────────────────────
 const AC = window.AudioContext ? new AudioContext() : null;
 const master = AC ? AC.createGain() : null;
-if (AC) { master.gain.value = 0.6; master.connect(AC.destination); }
+if (AC) { master.gain.value = settings.volume; master.connect(AC.destination); }
 const noiseBuf = AC ? (() => { const b = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; })() : null;
 function env(node, t, a, peak, dec) { node.gain.setValueAtTime(0.0001, t); node.gain.exponentialRampToValueAtTime(peak, t + a); node.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
 function spatial(pos) {
@@ -241,15 +248,19 @@ function startWind() {
 
 // ───────────────────────── 모델 로드 ─────────────────────────
 const loader = new GLTFLoader();
-const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), undefined, rej));
-let momoGeo = null;
+const loadProg = {};
+const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
+  loadProg[url] = e.total ? e.loaded / e.total : 0.5;
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 3 * 100) + '%';
+}, rej));
+let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 const gunRoot = new THREE.Group(); camera.add(gunRoot);
 const gunKick = new THREE.Group(); gunRoot.add(gunKick);
 const muzzle = new THREE.Object3D();
 let flash, flashLight;
 
 async function loadAssets() {
-  const [ak, momo] = await Promise.all([loadGLB('models/ak47.glb'), loadGLB('models/momo_lod.glb')]);
+  const [ak, momo, momoLow] = await Promise.all([loadGLB('models/ak47.glb'), loadGLB('models/momo_lod.glb'), loadGLB('models/momo_low.glb')]);
   // AK: 원본은 총구가 -X, 위가 +Y. 나무 부분에 색 입히기
   let akMesh; ak.scene.traverse(o => { if (o.isMesh) akMesh = o; });
   const g = akMesh.geometry; g.computeVertexNormals();
@@ -281,9 +292,10 @@ async function loadAssets() {
   const gunLight = new THREE.PointLight(0xc8d4ff, 0.6, 1.5, 1); gunLight.position.set(0.1, 0.3, 0); camera.add(gunLight);
 
   // 귀신
-  momo.scene.traverse(o => { if (o.isMesh) momoGeo = o.geometry; });
-  momoGeo.computeVertexNormals();
-  momoGeo.computeBoundingSphere();
+  momo.scene.traverse(o => { if (o.isMesh) momoGeoHi = o.geometry; });
+  momoLow.scene.traverse(o => { if (o.isMesh) momoGeoLow = o.geometry; });
+  for (const g2 of [momoGeoHi, momoGeoLow]) { g2.computeVertexNormals(); g2.computeBoundingSphere(); }
+  momoGeo = QUALITY[settings.quality].lowModel ? momoGeoLow : momoGeoHi;
 }
 
 // ───────────────────────── 이펙트 ─────────────────────────
@@ -306,24 +318,28 @@ function burst(p, color, n = 8, speed = 4) {
 // ───────────────────────── 상태 ─────────────────────────
 const $ = (id) => document.getElementById(id);
 const ui = {
-  hud: $('hud'), menu: $('menu'), pause: $('pause'), over: $('over'), start: $('start'), loading: $('loading'),
+  hud: $('hud'), loading: $('loading'), fps: $('fps'),
   wave: $('wave'), enemies: $('enemies'), banner: $('banner'), hp: $('hpfill'), hpt: $('hptext'), st: $('stfill'), stt: $('sttext'),
   mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), compass: $('compass'), vig: $('vignette'),
   hit: $('hitmarker'), cross: $('crosshair'),
 };
 
 let G; // 게임 상태
-const keys = {};
 const player = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: true };
 const enemies = [], pickups = [];
 
+const D = () => DIFFICULTY[G?.diff || settings.difficulty];
+function clearWorld() {
+  enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
+  pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
+}
 function newGame() {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
   G = {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
-    mag: CFG.magSize, reserve: CFG.startReserve, reloading: 0, fireCd: 0, ads: 0,
+    mag: CFG.magSize, reserve: Math.round(CFG.startReserve * DIFFICULTY[settings.difficulty].ammo), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
     recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false,
   };
@@ -339,6 +355,7 @@ function banner(html, dur = 2.5) {
 function nextWave() {
   G.wave++;
   G.stats = waveStats(G.wave);
+  const d = D(); G.stats.hp = Math.round(G.stats.hp * d.hp); G.stats.speed *= d.speed; G.stats.dmg *= d.dmg;
   G.toSpawn = G.stats.count + (G.stats.boss ? 1 : 0);
   G.state = 'intermission';
   G.timer = G.wave === 1 ? 3 : 7;
@@ -399,7 +416,7 @@ function terrainHit(ro, rd, maxD) {
 function shoot() {
   if (G.reloading > 0) return;
   if (G.mag <= 0) { sfx.empty(); G.fireCd = 0.25; if (G.reserve > 0) startReload(); return; }
-  G.mag--; G.shots++; G.fireCd = CFG.fireInterval;
+  G.mag--; G.shots++; G.fireCd = CFG.fireInterval; rumble(0.15, 0.35, 50);
   sfx.shot();
   flash.visible = true; flash.material.rotation = Math.random() * 6.28; flash.userData.t = 0.04; flashLight.intensity = 25;
   G.recoil = Math.min(G.recoil + 1, 4);
@@ -445,7 +462,7 @@ function killEnemy(e, head) {
   // 드롭
   const r = Math.random();
   if (e.boss) { dropPickup(e.mesh.position, 'ammo', 120); dropPickup(e.mesh.position.clone().add(new THREE.Vector3(1.5, 0, 0)), 'hp', 50); }
-  else if (r < 0.55) dropPickup(e.mesh.position, 'ammo', 15 + G.wave * 3);
+  else if (r < 0.55) dropPickup(e.mesh.position, 'ammo', Math.round((15 + G.wave * 3) * D().ammo));
   else if (r < 0.67) dropPickup(e.mesh.position, 'hp', 25);
 }
 
@@ -464,14 +481,15 @@ function startReload() {
 }
 
 function hurt(dmg) {
-  G.hp -= dmg; G.hurtFlash = 1; G.shake = 0.35; sfx.hurt();
+  G.hp -= dmg; G.hurtFlash = 1; G.shake = 0.35; sfx.hurt(); rumble(0.9, 0.6, 220);
   if (G.hp <= 0) { G.hp = 0; endGame(false); }
 }
 
 function endGame(win) {
   G.over = true; G.state = 'over';
-  document.exitPointerLock();
-  ui.over.classList.remove('hidden'); ui.hud.classList.add('hidden');
+  document.exitPointerLock?.();
+  ui.hud.classList.add('hidden'); showTouch(false);
+  menu.show('over', { replace: true });
   $('overtitle').textContent = win ? '생존 성공' : '사망';
   $('overtitle').style.color = win ? '#4e6' : '#c11';
   const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
@@ -479,35 +497,133 @@ function endGame(win) {
     생존 시간 <b>${Math.floor(G.time / 60)}분 ${Math.floor(G.time % 60)}초</b><br>점수 <b>${Math.floor(G.score)}</b>`;
 }
 
-// ───────────────────────── 입력 ─────────────────────────
-addEventListener('keydown', e => {
-  keys[e.code] = true;
-  if (e.code === 'KeyR' && G && !G.over) startReload();
-  if (e.code === 'Space') e.preventDefault();
-});
-addEventListener('keyup', e => keys[e.code] = false);
-let mouseDown = false, rightDown = false;
-addEventListener('mousedown', e => { if (e.button === 0) mouseDown = true; if (e.button === 2) rightDown = true; });
-addEventListener('mouseup', e => { if (e.button === 0) mouseDown = false; if (e.button === 2) rightDown = false; });
-addEventListener('contextmenu', e => e.preventDefault());
-addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== renderer.domElement || !G || G.paused) return;
-  const sens = 0.0022 * (G.ads > 0.5 ? 0.6 : 1);
-  player.yaw -= e.movementX * sens; player.pitch -= e.movementY * sens;
-  player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch));
-});
-function lock() { renderer.domElement.requestPointerLock(); }
+// ───────────────────────── 흐름 / 입력 ─────────────────────────
+let mode = 'loading'; // loading | gate | intro | menu | play
+let inputGrace = 0; // 메뉴에서 누른 버튼이 게임 입력으로 새지 않게
+let swallowClicksUntil = 0;
+addEventListener('click', e => { if (performance.now() < swallowClicksUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+initInput(renderer.domElement);
+const lockable = () => !IS_TOUCH;
+function lock() {
+  if (!lockable()) return;
+  try { const p = renderer.domElement.requestPointerLock(); p?.catch?.(() => {}); } catch { /* 거부 */ }
+}
+let wasLocked = false;
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === renderer.domElement;
-  if (!G || G.over) return;
-  G.paused = !locked;
-  ui.pause.classList.toggle('hidden', locked);
-  if (!locked) { mouseDown = rightDown = false; Object.keys(keys).forEach(k => keys[k] = false); }
+  if (!locked && wasLocked && mode === 'play' && G && !G.over && !G.paused) pauseGame();
+  wasLocked = locked;
 });
-ui.start.onclick = () => { AC?.resume(); startWind(); newGame(); ui.menu.classList.add('hidden'); ui.hud.classList.remove('hidden'); lock(); };
-$('resume').onclick = () => { lock(); };
-$('restart').onclick = () => { ui.over.classList.add('hidden'); ui.hud.classList.remove('hidden'); newGame(); lock(); };
+renderer.domElement.addEventListener('click', () => { if (mode === 'play' && G && !G.paused && !G.over && !document.pointerLockElement) lock(); });
+
+function pauseGame() {
+  if (!G || G.over || G.paused) return;
+  G.paused = true; clearInput(); showTouch(false);
+  document.exitPointerLock?.();
+  menu.show('pause', { replace: true });
+}
+function resumeGame() {
+  menu.hideAll(); G.paused = false; clearInput(); inputGrace = 0.3;
+  showTouch(IS_TOUCH); lock();
+}
+function startGame() {
+  AC?.resume(); startWind();
+  if (menuMomo) scene.remove(menuMomo);
+  applyGraphics();
+  clearInput(); resetToggles();
+  newGame(); mode = 'play'; inputGrace = 0.3;
+  menu.hideAll(); ui.hud.classList.remove('hidden'); showTouch(IS_TOUCH);
+  if (IS_TOUCH) document.documentElement.requestFullscreen?.().catch(() => {});
+  lock();
+}
+function toMainMenu() {
+  document.exitPointerLock?.();
+  clearWorld(); G = null; mode = 'menu';
+  ui.hud.classList.add('hidden'); showTouch(false);
+  if (menuMomo) scene.add(menuMomo);
+  menu.show('menu', { replace: true });
+}
+$('m-start').onclick = () => menu.show('setup');
+$('m-settings').onclick = () => menu.openSettings();
+$('s-back').onclick = () => menu.back();
+$('s-settings').onclick = () => menu.openSettings();
+$('s-go').onclick = () => startGame();
+$('p-resume').onclick = () => resumeGame();
+$('p-settings').onclick = () => menu.openSettings();
+$('p-quit').onclick = () => toMainMenu();
+$('o-restart').onclick = () => startGame();
+$('o-menu').onclick = () => toMainMenu();
+menu.onBack('pause', () => { if (G && G.paused) { resumeGame(); } });
+menu.setOnChange(key => {
+  if (['quality', 'fov', 'showFps'].includes(key)) applyGraphics();
+  if (key === 'volume' && master) master.gain.value = settings.volume;
+  if (key === 'quality') menu.renderDevices();
+});
+// 일시정지 화면에서 '설정'을 닫으면 일시정지로 돌아가도록 back()이 처리. 일시정지 자체를 닫으면 재개.
+
+function toast(msg) { const t = $('padtoast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2500); }
+setPadListener((on, id) => { toast(on ? `컨트롤러 연결됨: ${id.slice(0, 40)}` : '컨트롤러 연결 해제'); menu.renderDevices(); if (!on && mode === 'play') pauseGame(); });
+
+// 그래픽 적용
+function applyGraphics() {
+  const q = QUALITY[settings.quality];
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.pr));
+  renderer.setSize(innerWidth, innerHeight);
+  scene.fog.density = q.fog;
+  if (treesIM) treesIM.count = Math.floor(treesTotal * q.trees);
+  if (rocksIM) rocksIM.count = Math.floor(500 * q.rocks);
+  mist.visible = q.mist;
+  if (momoGeoHi) momoGeo = q.lowModel ? momoGeoLow : momoGeoHi;
+  ui.fps.classList.toggle('hidden', !settings.showFps);
+}
+
+// 게이트(첫 입력)와 인트로
+let introT = 0, introDone = false;
+const introCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-230, 150, 260), new THREE.Vector3(-120, 90, 150), new THREE.Vector3(-40, 40, 70), new THREE.Vector3(-8, 8, 22), new THREE.Vector3(-2.5, 3.2, 7.5),
+]);
+const introLines = [[0.6, 3.0, '깊은 산속, 새벽 3시 13분'], [3.4, 5.6, '그것들이 내려온다']];
+function enterIntro() {
+  AC?.resume(); startWind();
+  mode = 'intro'; introT = 0; introDone = false;
+  menu.hideAll(); $('intro').classList.remove('hidden');
+}
+function endIntro() {
+  if (mode !== 'intro') return;
+  $('intro').classList.add('hidden'); $('introtitle').classList.remove('show'); $('introtext').classList.remove('show');
+  mode = 'menu'; menu.show('menu', { replace: true });
+}
+function updateIntro(dt) {
+  introT += dt;
+  const T = 9.5, p = Math.min(1, introT / 7);
+  const e = 1 - Math.pow(1 - p, 3);
+  camera.position.copy(introCurve.getPoint(e));
+  camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 2);
+  camera.lookAt(0, heightAt(0, 0) + 1.6 + (1 - e) * 10, 0);
+  camera.fov = 60; camera.updateProjectionMatrix();
+  const line = introLines.find(l => introT >= l[0] && introT < l[1]);
+  const tx = $('introtext');
+  if (line) { if (tx.textContent !== line[2]) tx.textContent = line[2]; tx.classList.add('show'); } else tx.classList.remove('show');
+  if (menuMomo) { menuMomo.rotation.y = introT > 6.2 ? 0 : Math.PI; } // 등지고 있다가 6.2초에 돌아봄
+  if (introT > 6.2 && !introDone) {
+    introDone = true; sfx.scream(new THREE.Vector3(0, 2, 0), 0.85); G_shakeIntro = 0.6;
+    $('introtitle').classList.add('show');
+    const f = $('introflash'); f.style.transition = 'none'; f.style.opacity = 0.75;
+    requestAnimationFrame(() => { f.style.transition = 'opacity 1.2s'; f.style.opacity = 0; });
+  }
+  if (G_shakeIntro > 0) { G_shakeIntro -= dt; camera.position.x += (Math.random() - .5) * G_shakeIntro * 0.3; camera.position.y += (Math.random() - .5) * G_shakeIntro * 0.3; }
+  if (introT > T) endIntro();
+}
+let G_shakeIntro = 0;
+const skipIntro = () => { if (mode === 'intro' && introT > 0.4) { swallowClicksUntil = performance.now() + 500; endIntro(); } };
+addEventListener('keydown', skipIntro);
+addEventListener('pointerdown', skipIntro);
+const gateGo = () => { if (mode === 'gate') enterIntro(); };
+$('gate').addEventListener('pointerdown', gateGo);
+addEventListener('keydown', gateGo);
+
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+let menuMomo = null;
 
 // ───────────────────────── 업데이트 ─────────────────────────
 const HIP = new THREE.Vector3(0.2, -0.2, -0.42), ADS = new THREE.Vector3(0, -0.092, -0.3);
@@ -517,14 +633,12 @@ function updatePlayer(dt) {
   // 이동 입력
   fwd.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   right.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-  const wish = new THREE.Vector3();
-  if (keys.KeyW) wish.add(fwd); if (keys.KeyS) wish.sub(fwd);
-  if (keys.KeyD) wish.add(right); if (keys.KeyA) wish.sub(right);
-  const moving = wish.lengthSq() > 0; if (moving) wish.normalize();
+  player.yaw += input.lookX; player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch + input.lookY));
+  const wish = new THREE.Vector3().addScaledVector(fwd, input.moveY).addScaledVector(right, input.moveX);
+  const moving = wish.lengthSq() > 0.01;
 
   // 스태미나
-  const wantSprint = keys.ShiftLeft || keys.ShiftRight;
-  const sprinting = wantSprint && moving && keys.KeyW && !G.exhausted && G.sta > 0 && G.ads < 0.5;
+  const sprinting = input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
   if (sprinting) { G.sta -= CFG.sprintDrain * dt; G.staCd = CFG.staDelay; }
   else if (G.staCd > 0) G.staCd -= dt;
   else G.sta += CFG.staRegen * dt;
@@ -532,14 +646,14 @@ function updatePlayer(dt) {
   if (G.exhausted && G.sta >= CFG.exhaustedUntil) G.exhausted = false;
   G.sta = Math.min(CFG.stamina, G.sta);
 
-  let speed = sprinting ? CFG.sprint : CFG.walk;
+  let speed = (sprinting ? CFG.sprint : CFG.walk) * Math.min(1, wish.length());
   if (G.ads > 0.5) speed *= 0.6;
   if (G.exhausted) speed *= 0.75;
   const accel = player.onGround ? 12 : 3;
   player.vel.x += (wish.x * speed - player.vel.x) * Math.min(1, accel * dt);
   player.vel.z += (wish.z * speed - player.vel.z) * Math.min(1, accel * dt);
 
-  if (keys.Space && player.onGround && G.sta >= CFG.jumpCost && !G.exhausted) {
+  if (input.jump && player.onGround && G.sta >= CFG.jumpCost && !G.exhausted) {
     player.vel.y = CFG.jumpV; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = CFG.staDelay;
   }
   player.vel.y -= CFG.gravity * dt;
@@ -556,6 +670,7 @@ function updatePlayer(dt) {
   for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
     const list = treeGrid.get(`${gx + i},${gz + j}`); if (!list) continue;
     for (const t of list) {
+      if (t.i >= (t.t ? treesIM.count : rocksIM.count)) continue;
       const dx = player.pos.x - t.x, dz = player.pos.z - t.z, d = Math.hypot(dx, dz), min = t.r + 0.4;
       if (d < min && d > 0.001) { player.pos.x = t.x + dx / d * min; player.pos.z = t.z + dz / d * min; }
     }
@@ -580,8 +695,8 @@ function updatePlayer(dt) {
   camera.rotation.set(player.pitch, player.yaw, 0);
 
   // 조준 / 총 위치
-  G.ads += ((rightDown && G.reloading <= 0 && !sprinting ? 1 : 0) - G.ads) * Math.min(1, dt * 12);
-  const targetFov = 75 - 23 * G.ads;
+  G.ads += ((input.aim && G.reloading <= 0 && !sprinting ? 1 : 0) - G.ads) * Math.min(1, dt * 12);
+  const targetFov = settings.fov * (1 - 0.3 * G.ads);
   if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
   gunRoot.position.lerpVectors(HIP, ADS, G.ads);
   gunRoot.position.y += bobY * 0.5 + (sprinting ? -0.04 : 0);
@@ -614,7 +729,8 @@ function updateWeapon(dt) {
     }
   }
   const sprinting = gunRoot.rotation.y > 0.1;
-  if (mouseDown && G.fireCd <= 0 && !sprinting) shoot();
+  if (input.reload) startReload();
+  if (input.fire && G.fireCd <= 0 && !sprinting) shoot();
   if (flash.visible) { flash.userData.t -= dt; if (flash.userData.t <= 0) flash.visible = false; }
   flashLight.intensity = Math.max(0, flashLight.intensity - dt * 400);
 }
@@ -711,7 +827,7 @@ function updateWaves(dt) {
   } else if (G.state === 'fight') {
     if (G.toSpawn <= 0 && enemies.length === 0) {
       if (G.wave >= CFG.waves) { endGame(true); return; }
-      const ammo = 50 + G.wave * 6, hp = 20;
+      const ammo = Math.round((50 + G.wave * 6) * D().ammo), hp = 20;
       G.reserve = Math.min(CFG.reserveMax, G.reserve + ammo); G.hp = Math.min(CFG.playerHP, G.hp + hp);
       G.score += 250 * G.wave;
       banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} 탄약 · +${hp} 체력</small>`, 2.5);
@@ -755,34 +871,73 @@ function updateFx(dt) {
 // ───────────────────────── 루프 ─────────────────────────
 const clock = new THREE.Clock();
 let menuAngle = 0;
+let fpsAcc = 0, fpsN = 0;
 function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(clock.getDelta(), 0.05);
-  if (G && !G.paused && !G.over) {
-    G.time += dt;
-    updatePlayer(dt); updateWeapon(dt); updateWaves(dt);
-    if (!G.over) updateEnemies(dt);
-    updatePickups(dt); updateHUD(dt);
-  } else if (!G) {
-    // 메뉴 배경: 천천히 도는 카메라
-    menuAngle += dt * 0.05;
-    camera.position.set(Math.cos(menuAngle) * 30, heightAt(Math.cos(menuAngle) * 30, Math.sin(menuAngle) * 30) + 4, Math.sin(menuAngle) * 30);
-    camera.lookAt(0, heightAt(0, 0) + 2, 0);
+  fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { ui.fps.textContent = `${Math.round(fpsN / fpsAcc)} FPS`; fpsAcc = 0; fpsN = 0; }
+  const padEdges = menu.menuPadTick(dt);
+  if (mode === 'gate' && padEdges.any) enterIntro();
+  else if (mode === 'intro') { if (padEdges.any && introT > 0.4) endIntro(); else updateIntro(dt); }
+  if (mode === 'play' && G) {
+    if (G.paused) { if (padEdges.start && menu.current() === 'pause') resumeGame(); }
+    else if (!G.over) {
+      pollInput(dt, G.ads);
+      if (inputGrace > 0) { inputGrace -= dt; input.jump = input.reload = input.pause = input.fire = false; }
+      if (input.pause) { pauseGame(); }
+      else {
+        G.time += dt;
+        updateAimAssist();
+        updatePlayer(dt); updateWeapon(dt); updateWaves(dt);
+        if (!G.over) updateEnemies(dt);
+        updatePickups(dt); updateHUD(dt);
+      }
+    }
   }
+  if (mode === 'menu' || mode === 'gate' || mode === 'loading') {
+    // 메뉴 배경: 모모 주변을 천천히 도는 카메라
+    menuAngle += dt * 0.05;
+    const r = 9, a = menuAngle + 1.2;
+    camera.position.set(Math.cos(a) * r, heightAt(Math.cos(a) * r, Math.sin(a) * r) + 2.4, Math.sin(a) * r);
+    camera.lookAt(0, heightAt(0, 0) + 1.6, 0);
+    if (camera.fov !== 60) { camera.fov = 60; camera.updateProjectionMatrix(); }
+    if (menuMomo) menuMomo.rotation.y = Math.atan2(camera.position.x, camera.position.z);
+  }
+  gunRoot.visible = mode === 'play';
   updateFx(dt);
   renderer.render(scene, camera);
 }
 
+// 조준 보정: 조준선 근처에 귀신이 있으면 컨트롤러/터치 시점 속도를 늦춤
+const _fw = new THREE.Vector3(), _to = new THREE.Vector3();
+function updateAimAssist() {
+  input.aimAssistOn = false;
+  if (input.device === 'kb') { ui.cross.classList.remove('assist'); return; }
+  camera.getWorldDirection(_fw);
+  for (const e of enemies) {
+    if (e.dying) continue;
+    hitCenter(e, HITBOX[1], _to).sub(camera.position);
+    const d = _to.length(); if (d > 90) continue;
+    const ang = Math.acos(Math.min(1, _to.dot(_fw) / d));
+    if (ang < Math.atan2(1.0 * e.scale, d) + 0.02) { input.aimAssistOn = true; break; }
+  }
+  ui.cross.classList.toggle('assist', input.aimAssistOn);
+}
+
+applyGraphics();
+menu.show('gate');
 loadAssets().then(() => {
+  applyGraphics();
+  document.getElementById('loadfill').style.width = '100%';
   ui.loading.textContent = '준비 완료';
-  ui.start.disabled = false;
-  // 메뉴 배경에 모모 하나 세워두기
-  const m = new THREE.Mesh(momoGeo, new THREE.MeshStandardMaterial({ color: 0xc9cbc6, roughness: 0.85 }));
-  m.scale.setScalar(1.2); m.position.set(0, heightAt(0, 0) + 0.15, 0); scene.add(m);
-  ui.start.addEventListener('click', () => scene.remove(m), { once: true });
-  window.__menuMomo = m;
+  $('gatehint').classList.remove('hidden');
+  $('menufoot').textContent = IS_TOUCH ? '휴대폰: 가로 화면 권장' : getPad() ? '컨트롤러 연결됨' : 'PC · 휴대폰 · Xbox 컨트롤러 지원';
+  // 메뉴/인트로 배경의 모모
+  menuMomo = new THREE.Mesh(momoGeoHi, new THREE.MeshStandardMaterial({ color: 0xc9cbc6, roughness: 0.85 }));
+  menuMomo.scale.setScalar(1.2); menuMomo.position.set(0, heightAt(0, 0) + 0.15, 0); scene.add(menuMomo);
+  mode = 'gate';
 }).catch(err => { ui.loading.textContent = '모델 로드 실패: ' + err.message + ' (로컬 서버로 실행했는지 확인)'; console.error(err); });
 frame();
 
 // 테스트용 훅
-window.__game = { get G() { return G; }, enemies, player, camera, heightAt, spawnEnemy, nextWave };
+window.__game = { get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, spawnEnemy, nextWave, input, settings, startGame, pauseGame };

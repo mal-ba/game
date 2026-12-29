@@ -1,0 +1,83 @@
+// 설정: 기본값 + localStorage 저장
+const KEY = 'momo18.settings.v1';
+
+export const DIFFICULTY = {
+  easy:      { label: '쉬움',  hp: 0.7, speed: 0.85, dmg: 0.6, ammo: 1.5, desc: '귀신 체력·속도·공격력 낮음, 탄약 넉넉' },
+  normal:    { label: '보통',  hp: 1.0, speed: 1.0,  dmg: 1.0, ammo: 1.0, desc: '기본 밸런스' },
+  hard:      { label: '어려움', hp: 1.3, speed: 1.1,  dmg: 1.4, ammo: 0.8, desc: '귀신 강화, 탄약 부족' },
+  nightmare: { label: '악몽',  hp: 1.6, speed: 1.2,  dmg: 2.0, ammo: 0.6, desc: '한 번 실수하면 끝' },
+};
+
+export const QUALITY = {
+  low:    { label: '낮음',   pr: 0.6, fog: 0.017,  trees: 0.35, rocks: 0.4, mist: false, lowModel: true,  desc: '휴대폰·저사양 PC' },
+  medium: { label: '중간',   pr: 1.0, fog: 0.0125, trees: 0.65, rocks: 0.7, mist: true,  lowModel: true,  desc: '일반 노트북' },
+  high:   { label: '높음',   pr: 1.5, fog: 0.0105, trees: 1.0,  rocks: 1.0, mist: true,  lowModel: false, desc: '게이밍 PC' },
+  ultra:  { label: '최고',   pr: 2.0, fog: 0.0085, trees: 1.0,  rocks: 1.0, mist: true,  lowModel: false, desc: '시야 거리 최대' },
+};
+
+// Xbox 표준 매핑 버튼 번호
+export const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS 클릭', 'RS 클릭', '↑', '↓', '←', '→', 'Xbox'];
+
+export const ACTIONS = {
+  forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽',
+  sprint: '달리기', jump: '점프', reload: '재장전', fire: '사격', aim: '조준', pause: '일시정지',
+};
+
+export const DEFAULTS = {
+  difficulty: 'normal',
+  quality: 'high',
+  fov: 75,
+  showFps: false,
+  volume: 0.7,
+  // PC
+  kb: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', reload: 'KeyR', fire: 'Mouse0', aim: 'Mouse2', pause: 'KeyP' },
+  mouseSens: 1.0, mouseInvertY: false, aimMode: 'hold', sprintMode: 'hold',
+  // Xbox
+  pad: { fire: 7, aim: 6, jump: 0, reload: 2, sprint: 10, pause: 9 },
+  padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
+  // 휴대폰
+  touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprint: 'auto',
+};
+
+function merge(base, over) {
+  const out = structuredClone(base);
+  if (!over || typeof over !== 'object') return out;
+  for (const k of Object.keys(base)) {
+    if (!(k in over)) continue;
+    if (base[k] && typeof base[k] === 'object') out[k] = merge(base[k], over[k]);
+    else if (typeof over[k] === typeof base[k]) out[k] = over[k];
+  }
+  return out;
+}
+
+export let freshSettings = true;
+export const settings = (() => {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) freshSettings = false;
+    return merge(DEFAULTS, JSON.parse(raw));
+  } catch { return structuredClone(DEFAULTS); }
+})();
+
+export function saveSettings() {
+  try { localStorage.setItem(KEY, JSON.stringify(settings)); } catch { /* 저장 불가 환경 */ }
+}
+
+export function resetSection(keys) {
+  for (const k of keys) settings[k] = structuredClone(DEFAULTS[k]);
+  saveSettings();
+}
+
+export function keyName(code) {
+  if (!code) return '—';
+  if (code === 'Mouse0') return '마우스 왼쪽';
+  if (code === 'Mouse1') return '마우스 휠 클릭';
+  if (code === 'Mouse2') return '마우스 오른쪽';
+  if (/^Mouse\d$/.test(code)) return '마우스 ' + code.slice(5);
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  const map = { Space: 'Space', ShiftLeft: '왼쪽 Shift', ShiftRight: '오른쪽 Shift', ControlLeft: '왼쪽 Ctrl', ControlRight: '오른쪽 Ctrl',
+    AltLeft: '왼쪽 Alt', AltRight: '오른쪽 Alt', Tab: 'Tab', CapsLock: 'CapsLock', Enter: 'Enter', Backspace: 'Backspace',
+    ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
+  return map[code] || code;
+}
