@@ -1,0 +1,65 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #eee;
+  font-family: "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; user-select: none; }
+canvas { display: block; }
+.hidden { display: none !important; }
+
+.screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(40,0,0,.55), rgba(0,0,0,.92)); z-index: 10; text-align: center; }
+.screen h1 { font-size: 88px; margin: 0; letter-spacing: 14px; color: #c11; text-shadow: 0 0 30px #600; }
+.screen h2 { margin: 4px 0 28px; font-weight: 400; color: #bbb; letter-spacing: 4px; }
+.screen button { font-size: 22px; padding: 12px 56px; margin: 14px; background: #7a0b0b; color: #fff; border: 1px solid #e33;
+  cursor: pointer; letter-spacing: 3px; }
+.screen button:hover:not(:disabled) { background: #a51212; }
+.screen button:disabled { opacity: .4; cursor: wait; }
+.keys { display: grid; grid-template-columns: repeat(2, auto); gap: 6px 36px; margin-top: 18px; color: #ccc; text-align: left; }
+kbd { background: #222; border: 1px solid #555; border-radius: 3px; padding: 1px 7px; font-family: inherit; margin-right: 6px; }
+.hint { color: #999; margin-top: 22px; max-width: 560px; line-height: 1.6; }
+.y { color: #fc3; } .g { color: #4e6; }
+.loading { color: #888; }
+#overstats { font-size: 20px; line-height: 1.8; color: #ccc; }
+
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: transform .05s; }
+#crosshair i { position: absolute; background: rgba(255,255,255,.85); box-shadow: 0 0 2px #000; }
+#crosshair i:nth-child(1) { width: 2px; height: 9px; left: -1px; top: -18px; }
+#crosshair i:nth-child(2) { width: 2px; height: 9px; left: -1px; top: 9px; }
+#crosshair i:nth-child(3) { width: 9px; height: 2px; left: -18px; top: -1px; }
+#crosshair i:nth-child(4) { width: 9px; height: 2px; left: 9px; top: -1px; }
+#hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0;
+  background:
+    linear-gradient(45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%),
+    linear-gradient(-45deg, transparent 46%, #fff 46%, #fff 54%, transparent 54%);
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
+#hitmarker.head { background:
+    linear-gradient(45deg, transparent 44%, #f33 44%, #f33 56%, transparent 56%),
+    linear-gradient(-45deg, transparent 44%, #f33 44%, #f33 56%, transparent 56%); }
+
+#topbar { position: absolute; top: 18px; left: 0; right: 0; text-align: center; text-shadow: 0 0 6px #000; }
+#wave { font-size: 30px; font-weight: 700; letter-spacing: 4px; color: #e44; }
+#enemies { font-size: 16px; color: #ccc; margin-top: 2px; }
+#banner { position: absolute; top: 30%; left: 0; right: 0; text-align: center; font-size: 46px; font-weight: 700;
+  letter-spacing: 6px; color: #f44; text-shadow: 0 0 20px #000, 0 0 40px #600; opacity: 0; transition: opacity .4s; white-space: pre-line; }
+#banner.show { opacity: 1; }
+#banner small { font-size: 22px; color: #ddd; letter-spacing: 2px; }
+
+#bars { position: absolute; left: 28px; bottom: 28px; width: 300px; }
+.bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; text-shadow: 0 0 4px #000; }
+.bar span { width: 34px; font-size: 13px; font-weight: 700; color: #bbb; }
+.bar b { width: 34px; text-align: right; }
+.track { flex: 1; height: 14px; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.25); }
+.fill { height: 100%; width: 100%; transition: width .1s; }
+.fill.hp { background: linear-gradient(#e33, #911); }
+.fill.st { background: linear-gradient(#5bf, #27a); }
+.fill.st.tired { background: linear-gradient(#777, #444); }
+
+#ammo { position: absolute; right: 34px; bottom: 26px; text-align: right; text-shadow: 0 0 6px #000; }
+#ammo b { font-size: 54px; }
+#ammo span { font-size: 30px; color: #888; margin: 0 6px; }
+#ammo em { font-size: 28px; font-style: normal; color: #ccc; }
+#ammo b.low { color: #f44; }
+#reloadtip { font-size: 16px; color: #fc3; min-height: 20px; }
+#score { position: absolute; top: 20px; right: 30px; font-size: 22px; text-shadow: 0 0 6px #000; color: #ddd; }
+#compass { position: absolute; top: 20px; left: 30px; font-size: 14px; color: #aaa; text-shadow: 0 0 6px #000; }
+#vignette { position: absolute; inset: 0; opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(170,0,0,.85) 100%); }

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MOMO: 산 속의 18 웨이브</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }
+</script>
+</head>
+<body>
+<div id="hud" class="hidden">
+  <div id="crosshair"><i></i><i></i><i></i><i></i></div>
+  <div id="hitmarker"></div>
+  <div id="topbar">
+    <div id="wave">WAVE 1 / 18</div>
+    <div id="enemies">남은 귀신 0</div>
+  </div>
+  <div id="banner"></div>
+  <div id="bars">
+    <div class="bar"><span>HP</span><div class="track"><div id="hpfill" class="fill hp"></div></div><b id="hptext">100</b></div>
+    <div class="bar"><span>STA</span><div class="track"><div id="stfill" class="fill st"></div></div><b id="sttext">100</b></div>
+  </div>
+  <div id="ammo"><b id="mag">30</b><span>/</span><em id="reserve">150</em><div id="reloadtip"></div></div>
+  <div id="score">0</div>
+  <div id="compass"></div>
+  <div id="vignette"></div>
+</div>
+
+<div id="menu" class="screen">
+  <h1>MOMO</h1>
+  <h2>산 속의 18 웨이브</h2>
+  <p class="loading" id="loading">모델 불러오는 중…</p>
+  <button id="start" disabled>시작</button>
+  <div class="keys">
+    <div><kbd>WASD</kbd> 이동</div><div><kbd>Shift</kbd> 달리기 (스태미나)</div>
+    <div><kbd>Space</kbd> 점프 (스태미나)</div><div><kbd>마우스 좌클릭</kbd> 사격 (연사)</div>
+    <div><kbd>마우스 우클릭</kbd> 조준</div><div><kbd>R</kbd> 재장전</div>
+    <div><kbd>Esc</kbd> 일시정지</div>
+  </div>
+  <p class="hint">총알은 한정. 귀신이 떨어뜨리는 <span class="y">노란 상자</span>=탄약, <span class="g">초록 상자</span>=체력. 머리 맞추면 2.5배.</p>
+</div>
+
+<div id="pause" class="screen hidden">
+  <h1>일시정지</h1>
+  <button id="resume">계속</button>
+</div>
+
+<div id="over" class="screen hidden">
+  <h1 id="overtitle">사망</h1>
+  <p id="overstats"></p>
+  <button id="restart">다시 하기</button>
+</div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
