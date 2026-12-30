@@ -4,11 +4,56 @@ const EXTRA = 20; // json 격자 바깥으로 더 넓히는 칸 수 (5m)
 const DIRS = [[1, 0, 10], [-1, 0, 10], [0, 1, 10], [0, -1, 10], [1, 1, 14], [1, -1, 14], [-1, 1, 14], [-1, -1, 14]];
 const INF = 1e9;
 
+// 선반 자리 고르기: 실내에서 등 뒤가 벽이고 앞이 트인 곳. 칸 flags 에 4(선반)를 표시하고 [{x,z,yaw,y}] (집 로컬) 반환
+// 길을 막는 자리는 버림 (플레이어가 갈 수 있는 칸이 선반 둘레보다 많이 줄면 탈락)
+export function placeShelves(g, count) {
+  const { nx, nz, cell } = g, W = 5, D = 3, out = [], at = (i, k) => k * nx + i; // 폭 1.25m, 깊이 0.75m
+  const reach = () => {
+    const m = new Uint8Array(nx * nz), st = [at(1, 1)], ok = c => !((g.flags[c] | g.flags[c - 1] | g.flags[c + 1] | g.flags[c - nx] | g.flags[c + nx]) & 5);
+    m[st[0]] = 1; let n = 0;
+    while (st.length) {
+      const c = st.pop(); n++;
+      for (const o of [c - 1, c + 1, c - nx, c + nx]) { const i = o % nx, k = (o / nx) | 0; if (i > 0 && k > 0 && i < nx - 1 && k < nz - 1 && !m[o] && ok(o)) { m[o] = 1; st.push(o); } }
+    }
+    return { m, n };
+  };
+  let R = reach();
+  const hist = {}; g.flags.forEach((f, c) => { if (f === 2 && R.m[c]) { const h = Math.round(g.floor[c] / 5); hist[h] = (hist[h] || 0) + 1; } });
+  const base = +Object.entries(hist).sort((a, b) => b[1] - a[1])[0][0] * 5; // 가장 흔한 실내 바닥 높이(cm). 가구 위에는 안 놓음
+  const cands = [];
+  for (let k = 8; k < nz - 8; k++) for (let i = 8; i < nx - 8; i++) for (const [fx, fz] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) { // f = 앞쪽
+    const sx = fz, sz = -fx; let ok = true; const foot = []; // s = 옆쪽
+    for (let s = -2; s <= 2 && ok; s++) {
+      if (!(g.flags[at(i - fx + sx * s, k - fz + sz * s)] & 1)) ok = false; // 바로 뒤가 벽
+      for (let d = 0; d < D + 4 && ok; d++) {
+        const c = at(i + fx * d + sx * s, k + fz * d + sz * s);
+        if (g.flags[c] !== 2 || Math.abs(g.floor[c] - base) > 12) ok = false; else if (d < D) foot.push(c);
+        if (d === D + 1 && !R.m[c]) ok = false; // 앞에 설 수 있음
+      }
+    }
+    if (!ok) continue;
+    const u = i + 0.5 + fx * (D / 2 - 0.5), v = k + 0.5 + fz * (D / 2 - 0.5), x = g.x0 + u * cell, z = g.z0 + v * cell;
+    if (g.heal.some(h => Math.hypot(h[0] - x, h[1] - z) < 1.5)) continue;
+    cands.push({ x, z, yaw: Math.atan2(fx, fz), y: base / 100, foot });
+  }
+  while (out.length < count && cands.length) { // 서로 멀리 떨어진 자리부터
+    let b = 0, bd = -1;
+    cands.forEach((c, i) => { const d = out.length ? Math.min(...out.map(o => Math.hypot(o.x - c.x, o.z - c.z))) : Math.hypot(c.x, c.z); if (d > bd) { bd = d; b = i; } });
+    const c = cands.splice(b, 1)[0]; if (out.length && bd < 2.5) break;
+    for (const f of c.foot) g.flags[f] |= 4;
+    const N = reach();
+    if (R.n - N.n > c.foot.length + 24) { for (const f of c.foot) g.flags[f] &= ~4; continue; }
+    for (const f of c.foot) g.top[f] = Math.max(g.top[f], base + 190);
+    R = N; out.push(c);
+  }
+  return out;
+}
+
 export function createNavGrid(g) {
   const nx = g.nx + EXTRA * 2, nz = g.nz + EXTRA * 2, cell = g.cell, x0 = g.x0 - EXTRA * cell, z0 = g.z0 - EXTRA * cell, n = nx * nz;
   const wall = new Uint8Array(n), clear = new Float32Array(n).fill(INF);
   const near = 18; // 이 칸 수까지만 벽과의 거리를 정확히 계산 (4.5m, 가장 큰 보스 반경 4m보다 큼)
-  for (let k = 0; k < g.nz; k++) for (let i = 0; i < g.nx; i++) if (g.flags[k * g.nx + i] & 1) wall[(k + EXTRA) * nx + i + EXTRA] = 1;
+  for (let k = 0; k < g.nz; k++) for (let i = 0; i < g.nx; i++) if (g.flags[k * g.nx + i] & 5) wall[(k + EXTRA) * nx + i + EXTRA] = 1;
   for (let k = 0; k < nz; k++) for (let i = 0; i < nx; i++) {
     const c = k * nx + i; if (!wall[c]) continue;
     clear[c] = 0;

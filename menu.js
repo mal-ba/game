@@ -70,7 +70,7 @@ const TABS = [
     { choice: 'mouseInvertY', label: '상하 반전', opts: yn },
     { choice: 'aimMode', label: '조준 방식', opts: holdToggle },
     { choice: 'sprintMode', label: '달리기 방식', opts: holdToggle },
-    { note: 'Esc는 항상 일시정지 (마우스 잠금 해제) · 숫자 1 = 총, 2 = 카타나 · 마우스 휠로도 무기 교체' },
+    { note: 'Esc는 항상 일시정지 (마우스 잠금 해제) · 숫자 1 = AK-47, 2 = 카타나, 3 = 샷건 · 마우스 휠로도 무기 교체' },
   ] },
   { id: 'pad', label: 'Xbox 컨트롤러', reset: ['pad', 'padSens', 'padInvertY', 'padDeadzone', 'padSwap', 'padVibration', 'padAimAssist', 'padAimMode'], rows: () => [
     { diagram: [['왼쪽 스틱', settings.padSwap ? '시점' : '이동'], ['오른쪽 스틱', settings.padSwap ? '이동' : '시점'],
@@ -88,7 +88,7 @@ const TABS = [
   ] },
   { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprintMode'], rows: () => [
     { diagram: [['화면 왼쪽 드래그', settings.touchLeft ? '시점' : '이동 스틱'], ['화면 오른쪽 드래그', settings.touchLeft ? '이동 스틱' : '시점'],
-      ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐'], ['무기 버튼', '총 ↔ 카타나']] },
+      ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐'], ['무기 버튼', 'AK → 카타나 → 샷건']] },
     { range: 'touchSens', label: '시점 감도', min: 0.3, max: 3, step: 0.05 },
     { range: 'touchSize', label: '버튼 크기', min: 0.7, max: 1.5, step: 0.05 },
     { range: 'touchOpacity', label: '버튼 투명도', min: 0.15, max: 1, step: 0.05 },
@@ -151,7 +151,7 @@ const SB_TABS = [
     sbc('infStamina', '무한 스태미나'),
     sb('playerHP', '최대 체력', 10, 5000, 10, N),
     sb('stamina', '최대 스태미나', 20, 1000, 10, N),
-    sb('gunDmg', '총 데미지 (한 발)', 1, 2000, 1, N, '머리는 2.5배'),
+    sb('gunDmg', '총 데미지 (한 발)', 1, 2000, 1, N, 'AK-47 기준 · 샷건은 2.5배 · 머리는 2.5배'),
     sb('katanaDmg', '카타나 데미지', 1, 5000, 1, N),
     sb('moveSpeed', '이동 속도', 0.3, 5, 0.05),
     sb('jump', '점프 높이', 0.3, 10, 0.1),

@@ -5,7 +5,7 @@ export const input = {
   moveX: 0, moveY: 0,       // -1..1 (y+ = 앞)
   lookX: 0, lookY: 0,       // 이번 프레임 회전량 (라디안)
   fire: false, aim: false, sprint: false,
-  jump: false, slide: false, reload: false, pause: false, weapon: false, pick: 0, // 이번 프레임에 눌림 (엣지), pick: 1=총 2=칼
+  jump: false, slide: false, reload: false, pause: false, weapon: false, pick: 0, // 이번 프레임에 눌림 (엣지), pick: 1=AK 2=칼 3=샷건
   jumpHeld: false, descend: false, // 누르고 있는 중 (샌드박스 날기: 위로 / 아래로)
   sbGod: false, sbFly: false,      // 샌드박스 PC 단축키 G / F (엣지)
   device: 'kb',             // 마지막으로 사용한 장치: kb | pad | touch
@@ -196,7 +196,7 @@ export function pollInput(dt, adsAmount) {
   lx -= mouseDX * ms; ly -= mouseDY * ms * (s.mouseInvertY ? -1 : 1);
   mouseDX = mouseDY = 0;
   fire ||= k(kb.fire); jump ||= k(kb.jump); slide ||= k(kb.slide); reload ||= k(kb.reload); pause ||= k(kb.pause); weapon ||= k(kb.weapon);
-  const pick1 = k('Digit1'), pick2 = k('Digit2');
+  const pick1 = k('Digit1'), pick2 = k('Digit2'), pick3 = k('Digit3');
   const kbAim = k(kb.aim), kbSprint = k(kb.sprint);
 
   // 게임패드
@@ -250,6 +250,6 @@ export function pollInput(dt, adsAmount) {
   input.sbGod = edge('sbGod', k('KeyG')); input.sbFly = edge('sbFly', k('KeyF'));
   input.jump = edge('jump', jump); input.slide = edge('slide', slide); input.reload = edge('reload', reload); input.pause = edge('pause', pause);
   input.weapon = edge('weapon', weapon) || wheelSwap; wheelSwap = false;
-  input.pick = edge('pick1', pick1) ? 1 : edge('pick2', pick2) ? 2 : 0;
+  input.pick = edge('pick1', pick1) ? 1 : edge('pick2', pick2) ? 2 : edge('pick3', pick3) ? 3 : 0;
 }
 export function resetToggles() { aimToggled = sprintToggled = false; }

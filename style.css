@@ -193,7 +193,7 @@ button { font-family: inherit; }
 #weapons { position: absolute; right: 28px; bottom: 22px; text-align: right; }
 #slot-state { font-size: 13px; color: #ddd; margin-bottom: 6px; text-shadow: 0 0 4px #000; }
 .slots { display: flex; gap: 8px; justify-content: flex-end; }
-.slot { position: relative; width: 150px; padding: 6px 8px 6px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.15);
+.slot { position: relative; width: 132px; padding: 6px 8px 6px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.15);
   opacity: .5; transition: opacity .15s, border-color .15s, transform .15s; text-align: left; }
 .slot.sel { opacity: 1; border-color: #e33; background: rgba(90,10,10,.55); transform: translateY(-4px); box-shadow: 0 0 14px rgba(255,40,40,.35); }
 .slot img { display: block; width: 100%; height: 44px; object-fit: contain; }
@@ -211,7 +211,7 @@ button { font-family: inherit; }
   .slot .am { font-size: 12px; color: #eee; }
   #slot-state { display: none; }
   .slots { justify-content: flex-end; gap: 6px; }
-  .slot { width: 96px; padding: 4px 6px; }
+  .slot { width: 76px; padding: 4px 6px; }
   .slot img { height: 26px; }
   .slot .nm { font-size: 11px; } .slot .am { font-size: 10px; }
 }

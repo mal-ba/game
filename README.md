@@ -27,7 +27,7 @@ python3 -m http.server 8000
 | 달리기 | 왼쪽 Shift | LS 클릭 (토글) | 달리기 버튼 (설정에서 "스틱 밖으로 길게 밀면 자동" 선택 가능) |
 | 슬라이딩 | C | B | 슬라이딩 버튼 |
 | 점프 · 재장전 | Space · R | A · X | 점프 · 장전 |
-| 무기 교체 (총 ↔ 카타나) | Q · 1/2 · 마우스 휠 | Y | 무기 |
+| 무기 교체 (AK → 카타나 → 샷건) | Q · 1/2/3 · 마우스 휠 | Y | 무기 |
 | 일시정지 | Esc / P | Menu | II 버튼 |
 
 설정 → PC 조작 / Xbox 컨트롤러 / 휴대폰 조작 탭에서 키·버튼 재설정, 감도, 상하 반전, 토글/홀드, 데드존, 스틱 교체, 진동, 조준 보정, 버튼 크기·투명도, 왼손 배치를 바꿀 수 있음. 설정은 브라우저(localStorage)에 저장됨.
@@ -37,6 +37,7 @@ python3 -m http.server 8000
 - 맵에 집 5채 (빌라 3, 아파트 2). 시작 지점에서 약 60~150m 떨어진 곳에 둘레로 흩어져 있고, 자리는 가장 평평한 곳을 골라 터를 평평하게 다듬음. 정문이 맵 중앙을 봄. 왼쪽 위 원형 미니맵(반경 90m, 보는 방향이 위)에 집 평면도 · 귀신(빨강) · 보스(보라) · 탄창(노랑) 표시, 범위 밖이면 테두리에 흐리게
 - 문으로 드나듦: 벽은 플레이어 · 총알 · 귀신을 모두 막음. 귀신은 `nav.js` 길찾기로 문을 찾아 들어오고, 벽 너머로는 때리지 못하며, 벽 속이나 집 안으로 순간이동하지 않음. 보스는 몸이 커서 집에 못 들어오고 밖에서 기다리지만 파동은 벽을 통과함
 - 빌라는 정문(넓은 계단)과 옆문 2곳, 아파트는 출입구 여러 곳. 집 안에 들어가면 '집 안' 표시, 따뜻한 불빛, 바람 소리 작아짐
+- 선반(`models/shelf.glb`): 빌라 3개, 아파트 4개 (모두 17개). `nav.js`의 `placeShelves`가 벽에 붙고 길을 막지 않는 자리를 고름. 웨이브마다 선반 하나당 40% 확률로 샷건 탄약 2~4발. 몸은 막고 총알은 통과
 - 구급상자: 빌라 2개, 아파트 3개 (모두 13개)
 - 모델: `models/house_villa(.glb|_lo.glb|.json)`, `models/house_apt(...)`. Meshy 원본(`models/source/house_*.glb`, 색 없음)을 `tools/simplify.mjs`로 줄인 뒤 `tools/bake_house.py`로 미터 단위 변환, 문 뚫기(빌라), 재질별 색+AO, 아파트 지붕 생성, 벽·바닥·실내 격자(json) 생성
   - 재생성: `node tools/simplify.mjs models/source/house_villa.glb v.glb 40000 0.0001` → `python3 tools/bake_house.py v.glb villa models/house_villa.glb models/house_villa.json` (저사양용 `_lo`는 14000/18000 삼각형으로 같은 방식, json은 /dev/null)
@@ -56,6 +57,8 @@ python3 -m http.server 8000
 - 보스: 할로우 매트론(`models/matron_hi|lo.glb`). 6·12 웨이브 중간보스는 일반 귀신의 2배 크기(체력 8배, 공격력 2.2배), 18 웨이브 최종보스는 중간보스의 2.5배 크기(일반의 5배, 키 약 10m, 체력 12배, 공격력 2.8배). 속도는 같은 웨이브 일반 귀신의 0.95배 / 0.8배. 보스는 순간이동 안 함, 가슴의 눈이 빛남. 스킬 '파동': 6~10초마다 떠올랐다가 1.1초 뒤 땅을 내리쳐 고리 모양 파동을 퍼뜨림 (반경 중간보스 32m / 최종보스 42m, 보스 공격력의 70%, 벽 통과). 고리가 발밑을 지나는 순간 점프해 있으면 피함. 수치는 `SHOCK`. 보스 스탯은 `CFG.bossMid` / `CFG.bossFinal`
 - 7웨이브부터 귀신이 순간이동
 - 슬라이딩: 움직이는 방향으로 0.6초 동안 약 7.6m 미끄러짐 (초속 15.5→10m, 전력질주 9.5m), 스태미나 20. 도중에 점프하면 속도를 안고 뜀. 수치는 `CFG.slide`
+- 샷건(`models/shotgun.glb`): 한 발 70 데미지(AK의 2.5배)를 산탄 10개로 나눔. 산탄이 퍼져 멀수록 덜 맞고(12m부터 산탄 자체 위력도 줄어 50m에서 40%), 붙어 있는 여러 귀신이 함께 맞음. 벽에 막힘. 5발 장전, 발사 간격 0.75초, 재장전 2.6초, 예비탄 시작 10 / 최대 30. 수치는 `GUNS.shotgun`
+- 샷건 탄약(`models/shells.glb`): 귀신 처치 시 25% 확률로 1~3발(AK 탄창은 55%), 보스 8발, 집 선반. 웨이브 클리어 보상에는 없음 (수량은 난이도 탄약 배율 적용)
 - 머리 2.5배 데미지
 - 카타나(`models/katana.glb`): 근접 베기 50 데미지, 쉬움·보통은 다중 타격(앞쪽 범위 안의 귀신 모두, 두 마리 이상 맞으면 한 마리당 80% = 40), 어려움·악몽은 단일 타격(조준 방향에 가장 가까운 한 마리), 벽 너머는 못 벰, 사거리 약 3.6m (귀신 공격 거리 약 1.8m의 두 배), 맞은 귀신은 뒤로 밀려남. 한 번에 스태미나 10 (부족하면 느리게 벰), 탄약 소모 없음
 - 모모 모델의 들어 올린 팔은 로드 시 코드로 잘라냄 (`main.js`의 `removeArm`)
@@ -66,6 +69,7 @@ python3 -m http.server 8000
 
 ## 파일
 - `models/ak47.glb` 플레이어 총 (원본)
+- `models/shotgun.glb` · `shelf.glb` · `shells.glb`: Tripo 원본(13만~50만 폴리, 텍스처, 합쳐 58MB라 저장소에는 없음)을 `tools/simplify.mjs`로 1.4만 / 3.5천 / 9천 폴리로 줄이고 `tools/bake_tripo.py`로 텍스처 색을 정점 색으로 옮김
 - `models/momo.glb` 원본, `models/momo_lod.glb` 게임용 경량 버전 (`tools/decimate.py`로 생성: 받침대 제거, 30만→8만 폴리)
 - `models/momo_low.glb` 그래픽 낮음/중간용 초경량 버전 (1.7만 폴리)
 - `models/matron_hi.glb` (9만 폴리) / `matron_lo.glb` (2만 폴리) 보스. Meshy 원본(284만 폴리, 텍스처 없음)을 줄인 뒤 `tools/bake_matron.py`로 참고 이미지(`models/source/matron_ref.png`)를 정면 투영해 정점 색을 구움 (정면에서 가려진 뒷면은 어둡게). 재생성: `python3 tools/decimate.py <원본> mid.glb 0.004 --keep-base` → `node tools/simplify.mjs mid.glb hi.glb 90000 0.0001` → `python3 tools/bake_matron.py hi.glb models/source/matron_ref.png models/matron_hi.glb` (numpy, pillow, scipy 필요)
