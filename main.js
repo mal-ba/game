@@ -29,7 +29,7 @@ const CFG = {
 // 샷건 한 발 = AK 데미지 × dmgMul 을 pellets 개로 나눔. 산탄이 퍼져서 멀면 덜 맞고, 옆 귀신도 맞음. spread: 퍼짐 반각(라디안)
 const GUNS = {
   gun: { name: 'AK-47', mag: 30, start: 150, max: 300, reload: 2.3, interval: 0.1, low: 7, drop: 0.55 },
-  shotgun: { name: '샷건', mag: 5, start: 10, max: 30, reload: 2.6, interval: 0.75, low: 1, drop: 0.25,
+  shotgun: { name: '샷건', mag: 5, start: 10, max: 30, reload: 2.6, interval: 0.75, low: 1, drop: 0.35, dropN: [2, 4], dropBoss: 12, // dropN: 한 번에 떨어지는 발수
     dmgMul: 2.5, pellets: 10, spread: 0.06, adsSpread: 0.042, range: 90, fall: [12, 50, 0.4] }, // fall: 12m부터 줄어 50m에서 산탄 하나당 40%
 };
 const WEAPONS = ['gun', 'katana', 'shotgun'], WEAPON_NAME = { gun: 'AK-47', katana: '카타나', shotgun: '샷건' }; // 순서 = 숫자키 1·2·3
@@ -942,7 +942,7 @@ function killEnemy(e, head) {
   else if (r < GUNS.gun.drop) dropPickup(e.mesh.position, 'ammo', Math.round((15 + G.wave * 3) * D().ammo));
   // 샷건 탄약은 따로 뽑음: AK 탄창보다 확률도 양도 적음
   const side = e.mesh.position.clone().add(new THREE.Vector3(-0.8, 0, 0));
-  if (e.boss) dropPickup(side, 'shell', 8); else if (Math.random() < GUNS.shotgun.drop) dropPickup(side, 'shell', Math.max(1, Math.round((1 + Math.random() * 2) * D().ammo)));
+  if (e.boss) dropPickup(side, 'shell', GUNS.shotgun.dropBoss); else if (Math.random() < GUNS.shotgun.drop) dropPickup(side, 'shell', Math.max(1, Math.round((GUNS.shotgun.dropN[0] + Math.floor(Math.random() * (GUNS.shotgun.dropN[1] - GUNS.shotgun.dropN[0] + 1))) * D().ammo)));
 }
 
 // 탄창 픽업: 반투명 탄창 모델, 어두운 숲에서도 보이게 은은히 빛남
