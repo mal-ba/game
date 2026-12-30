@@ -74,7 +74,7 @@ const TABS = [
   ] },
   { id: 'pad', label: 'Xbox 컨트롤러', reset: ['pad', 'padSens', 'padInvertY', 'padDeadzone', 'padSwap', 'padVibration', 'padAimAssist', 'padAimMode'], rows: () => [
     { diagram: [['왼쪽 스틱', settings.padSwap ? '시점' : '이동'], ['오른쪽 스틱', settings.padSwap ? '이동' : '시점'],
-      ['LS 클릭', '기본 달리기 (토글)'], ['Y', '기본 무기 교체'], ['Menu', '기본 일시정지']] },
+      ['LS 클릭', '기본 달리기 (토글)'], ['Y', '기본 무기 교체'], ['B', '기본 슬라이딩'], ['Menu', '기본 일시정지']] },
     { sect: '버튼 설정 (선택 후 컨트롤러 버튼 입력, View 버튼 취소)' },
     ...Object.keys(settings.pad).map(a => ({ bind: 'pad', action: a })),
     { sect: '스틱' },

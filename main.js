@@ -13,8 +13,9 @@ if (freshSettings && IS_TOUCH) { settings.quality = 'low'; saveSettings(); }
 const CFG = {
   waves: 18,
   playerHP: 100,
-  stamina: 100,
+  stamina: 140,
   walk: 5.5, sprint: 9.5, jumpV: 6.2, gravity: 20, eye: 1.7,
+  slide: { v0: 15.5, v1: 10, dur: 0.6, cd: 0.5, sta: 20, drop: 0.8 }, // 슬라이딩: 시작·끝 속도, 시간, 끝난 뒤 대기, 스태미나, 카메라 낮아지는 높이
   sprintDrain: 22, jumpCost: 15, staRegen: 18, staDelay: 0.8, exhaustedUntil: 25,
   magSize: 30, startReserve: 150, reserveMax: 300, reloadTime: 2.3, heal: 35, // heal: 집 안 구급상자 회복량
   fireInterval: 0.1, dmg: 28, headMul: 2.5, range: 300,
@@ -458,6 +459,11 @@ const sfx = {
     const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(3500, t + .18);
     const g = AC.createGain(); env(g, t, .03, .45, .2); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .3);
   },
+  slide() {
+    if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
+    const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8; f.frequency.setValueAtTime(1600, t); f.frequency.exponentialRampToValueAtTime(350, t + .55);
+    const g = AC.createGain(); env(g, t, .03, .5, .55); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .65);
+  },
   slash() {
     if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
     const f = AC.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1500; const g = AC.createGain(); env(g, t, .002, .6, .12);
@@ -691,7 +697,7 @@ function newGame(sandbox = false) {
     mag: CFG.magSize, reserve: Math.round(CFG.startReserve * DIFFICULTY[settings.difficulty].ammo), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
-    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0,
+    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0, slide: 0, slideCd: 0, slideX: 0, slideZ: 0, slideAmt: 0,
   };
   G.hp = pstat().hp; G.sta = pstat().sta;
   if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
@@ -1053,7 +1059,15 @@ function updatePlayer(dt) {
   const flying = !!sb?.fly;
 
   // 스태미나
-  const sprinting = !flying && input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
+  // 슬라이딩: 움직이는 쪽(멈춰 있으면 보는 쪽)으로 낮게 미끄러짐. 도중에 점프하면 속도를 안고 뛰어오름
+  if (G.slide > 0) { G.slide -= dt; if (G.slide <= 0 || flying) { G.slide = 0; G.slideCd = CFG.slide.cd; } }
+  else if (G.slideCd > 0) G.slideCd -= dt;
+  else if (input.slide && !flying && player.onGround && !G.exhausted && G.sta >= CFG.slide.sta) {
+    const d = moving ? wish : fwd, l = Math.hypot(d.x, d.z);
+    G.slide = CFG.slide.dur; G.slideX = d.x / l; G.slideZ = d.z / l; G.sta -= CFG.slide.sta; G.staCd = D().staDelay;
+    sfx.slide(); rumble(0.3, 0.3, 150);
+  }
+  const sprinting = !flying && G.slide <= 0 && input.sprint && !input.fire && moving && input.moveY > 0.3 && !G.exhausted && G.sta > 0 && G.ads < 0.5;
   if (sprinting) { G.sta -= CFG.sprintDrain * dt; G.staCd = D().staDelay; }
   else if (G.staCd > 0) G.staCd -= dt;
   else G.sta += CFG.staRegen * D().sta * dt; // 난이도가 높을수록 느리게 회복
@@ -1080,12 +1094,18 @@ function updatePlayer(dt) {
   let speed = (sprinting ? CFG.sprint : CFG.walk) * Math.min(1, wish.length()) * ps.speed;
   if (G.ads > 0.5) speed *= 0.6;
   if (G.exhausted) speed *= 0.75;
-  const accel = player.onGround ? 12 : 3;
-  player.vel.x += (wish.x * speed - player.vel.x) * Math.min(1, accel * dt);
-  player.vel.z += (wish.z * speed - player.vel.z) * Math.min(1, accel * dt);
+  if (G.slide > 0) {
+    const v = (CFG.slide.v1 + (CFG.slide.v0 - CFG.slide.v1) * G.slide / CFG.slide.dur) * ps.speed;
+    player.vel.x = G.slideX * v; player.vel.z = G.slideZ * v;
+  } else {
+    const accel = player.onGround ? 12 : 3;
+    player.vel.x += (wish.x * speed - player.vel.x) * Math.min(1, accel * dt);
+    player.vel.z += (wish.z * speed - player.vel.z) * Math.min(1, accel * dt);
+  }
 
   if (input.jump && player.onGround && G.sta >= CFG.jumpCost && !G.exhausted) {
     player.vel.y = CFG.jumpV * ps.jump; player.onGround = false; G.sta -= CFG.jumpCost; G.staCd = D().staDelay;
+    if (G.slide > 0) { G.slide = 0; G.slideCd = CFG.slide.cd; }
   }
   player.vel.y -= CFG.gravity * dt;
 
@@ -1128,15 +1148,16 @@ function updatePlayer(dt) {
   const hs = Math.hypot(player.vel.x, player.vel.z);
   if (player.onGround && hs > 0.5) G.bob += dt * hs * 1.6;
   const bobY = Math.sin(G.bob * 2) * 0.04 * Math.min(1, hs / 5) * (1 - G.ads * 0.8);
+  G.slideAmt += ((G.slide > 0 ? 1 : 0) - G.slideAmt) * Math.min(1, dt * 14);
   G.shake = Math.max(0, G.shake - dt);
   const sh = G.shake * 0.08;
-  camera.position.set(player.pos.x + (Math.random() - .5) * sh, player.pos.y + CFG.eye + bobY, player.pos.z + (Math.random() - .5) * sh);
+  camera.position.set(player.pos.x + (Math.random() - .5) * sh, player.pos.y + CFG.eye - CFG.slide.drop * G.slideAmt + bobY, player.pos.z + (Math.random() - .5) * sh);
   G.recoil = Math.max(0, G.recoil - dt * 6);
-  camera.rotation.set(player.pitch, player.yaw, 0);
+  camera.rotation.set(player.pitch, player.yaw, 0.05 * G.slideAmt);
 
   // 조준 / 총 위치
   G.ads += ((input.aim && G.weapon === 'gun' && G.switchT <= 0 && G.reloading <= 0 && !sprinting ? 1 : 0) - G.ads) * Math.min(1, dt * 12);
-  const targetFov = settings.fov * (1 - 0.3 * G.ads);
+  const targetFov = settings.fov * (1 - 0.3 * G.ads) + 9 * G.slideAmt;
   if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
   gunRoot.position.lerpVectors(HIP, ADS, G.ads);
   gunRoot.position.y += bobY * 0.5 + (sprinting ? -0.04 : 0);
@@ -1190,7 +1211,8 @@ function switchWeapon(to) {
 }
 const _mf = new THREE.Vector3(), _mt = new THREE.Vector3();
 function meleeHit() {
-  // 단일 타격: 범위 안에서 조준 방향에 가장 가까운 귀신 한 마리만
+  // 쉬움·보통: 범위 안의 귀신을 모두 벰 / 어려움·악몽: 조준 방향에 가장 가까운 한 마리만
+  const inArc = [];
   camera.getWorldDirection(_mf); _mf.y = 0; _mf.normalize();
   let best = null, bestScore = Infinity;
   for (const e of enemies) {
@@ -1200,15 +1222,19 @@ function meleeHit() {
     if (d > KATANA.range + e.scale * KATANA.rangeScale) continue;
     const ang = Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1))));
     if (ang > KATANA.arc) continue;
+    if (wallBetween(e)) continue; // 벽 너머는 못 벰
+    inArc.push(e);
     const score = ang * 3 + d * 0.2;
     if (score < bestScore) { bestScore = score; best = e; }
   }
   if (!best) return;
-  const e = best; hitCenter(e, e.hb[1], _mt);
-  e.hp -= pstat().kat; e.flash = 0.12;
-  if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
-  burst(_mt, 0x881111, 10, 5);
-  if (e.hp <= 0) killEnemy(e, false);
+  for (const e of D().cleave ? inArc : [best]) {
+    hitCenter(e, e.hb[1], _mt);
+    e.hp -= pstat().kat; e.flash = 0.12;
+    if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
+    burst(_mt, 0x881111, 10, 5);
+    if (e.hp <= 0) killEnemy(e, false);
+  }
   sfx.slash(); hitMarker(false); rumble(0.6, 0.4, 90); G.shake = Math.max(G.shake, 0.12); G.hits++;
 }
 function updateMelee(dt) {
@@ -1521,7 +1547,7 @@ function frame() {
     if (G.paused) { if (padEdges.start && menu.current() === 'pause') resumeGame(); }
     else if (!G.over) {
       pollInput(dt, G.ads);
-      if (inputGrace > 0) { inputGrace -= dt; input.jump = input.reload = input.pause = input.fire = false; }
+      if (inputGrace > 0) { inputGrace -= dt; input.jump = input.slide = input.reload = input.pause = input.fire = false; }
       if (input.pause) { pauseGame(); }
       else {
         G.time += dt;
@@ -1585,4 +1611,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { switchWeapon, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, shocks, groundAt };
+window.__game = { switchWeapon, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
