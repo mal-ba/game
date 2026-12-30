@@ -1576,7 +1576,7 @@ function updateEnemies(dt) {
         e.cast -= dt;
         if (e.cast <= 0) { e.cast = 0; e.skillCd = SHOCK.cd[0] + Math.random() * (SHOCK.cd[1] - SHOCK.cd[0]); releaseShock(e); }
       } else if (e.skillCd <= 0 && G.shockGap <= 0 && (SBX()?.shock ?? true) && dist < SHOCK.range[e.boss] * 0.8) {
-        e.cast = SHOCK.windup; G.shockGap = SHOCK.gap; sfx.charge(m.position); pickupToast('파동이 온다! 타이밍 맞춰 점프');
+        e.cast = SHOCK.windup; G.shockGap = SHOCK.gap; sfx.charge(m.position);
       }
     }
 
@@ -1853,8 +1853,7 @@ function updateShocks(dt) {
     const w = shocks[i], p = player.pos; w.r += SHOCK.speed * dt;
     if (!w.passed && w.r >= Math.hypot(p.x - w.x, p.z - w.z)) { // 고리가 지금 플레이어를 지나감: 한 번만 판정
       w.passed = true;
-      if (p.y - groundAt(p.x, p.z) > SHOCK.clear) pickupToast('파동 회피!');
-      else { hurt(w.dmg); if (G.over) return; }
+      if (p.y - groundAt(p.x, p.z) <= SHOCK.clear) { hurt(w.dmg); if (G.over) return; }
     }
     if (w.r >= w.max) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); shocks.splice(i, 1); } else shapeShock(w);
   }
@@ -1883,9 +1882,8 @@ function updateWaves(dt) {
       G.ammo.gun.res = Math.max(G.ammo.gun.res, Math.min(resMax('gun'), G.ammo.gun.res + ammo));
       G.score += 250 * G.wave;
       banner(`WAVE ${G.wave} 클리어${got}`, 2.5);
-      const came = G.wave >= ALLY.wave && !G.ally && spawnAlly();
-      if (came) banner(`WAVE ${G.wave} 클리어${got}<br><small>어느 집에 낯선 기사가 나타났다 · 지도의 초록 점</small>`, 2.6);
-      speak(`웨이브 ${G.wave} 클리어${came ? '. 어느 집에, 낯선 기사가 나타났다' : ''}`);
+      if (G.wave >= ALLY.wave && !G.ally) spawnAlly(); // 안내 없이 나타남 (미니맵 초록 점)
+      speak(`웨이브 ${G.wave} 클리어`);
       setTimeout(() => { if (!G.over && G.state === 'cleared') nextWave(); }, 2600);
       G.state = 'cleared';
     }
