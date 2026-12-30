@@ -8,6 +8,13 @@ export function caveSolid(x, z) {
   if (z < -0.2 || z > 16 || Math.abs(x) > 5.6 * outer(Math.max(0, z))) return false;
   return !(Math.abs(x) < CAVE_DIM.half && z < CAVE_DIM.depth);
 }
+// 이 자리의 바위 높이 { top: 바깥면, ceil: 통로 천장(통로가 아니면 0) }. 동굴 밖이면 null
+export function caveShape(x, z) {
+  if (z < -0.2 || z > 16) return null;
+  const f = outer(Math.max(0, z)); if (Math.abs(x) > 5.6 * f) return null;
+  const top = Math.max(2.2, 6.2 * f * Math.sqrt(Math.max(0, 1 - (x / (6.2 * f)) ** 2))); // 가장자리도 걸어서는 못 올라가게 최소 2.2m
+  return { top, ceil: caveSolid(x, z) ? 0 : 3.5 * Math.sqrt(1 - (x / 2.5) ** 2) };
+}
 export function buildCave(noise) {
   const P = [], C = [], I = [], A = 14, c = new THREE.Color(), dark = new THREE.Color(0x3a3a3c), rock = new THREE.Color(0x77746d), moss = new THREE.Color(0x4a5a35);
   const add = (x, y, z, inside) => {
