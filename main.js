@@ -1444,8 +1444,10 @@ function poseKatana(sprinting) {
   } else if (sprinting) { rx = 0.3; rz = 0.9; }
   katanaSwing.rotation.set(rx, 0, rz); katanaSwing.position.x = px;
 }
-function switchWeapon(to) {
-  if (to === G.weapon || G.switchT > 0) return;
+const owned = k => G.ally?.weapon !== k; // 기사에게 준 무기는 기사만 씀 (다른 무기로 바꿔 주면 돌아옴)
+function switchWeapon(to, force) {
+  if (!owned(to)) { pickupToast(`${WEAPON_NAME[to]}${to === 'katana' ? '는' : '은'} 기사가 쓰는 중`); return; }
+  if (to === G.weapon || (G.switchT > 0 && !force)) return;
   G.weapon = to; G.switchT = SWITCH_T; G.swingT = -1; G.fireCd = 0; G.reloading = 0; G.ads = 0;
   sfx.click(to === 'katana' ? 2400 : 900, .2);
 }
@@ -1493,7 +1495,7 @@ function updateMelee(dt) {
 }
 
 function updateWeapon(dt) {
-  if (input.weapon) switchWeapon(WEAPONS[(WEAPONS.indexOf(G.weapon) + 1) % WEAPONS.length]);
+  if (input.weapon) { const w = WEAPONS.filter(k => owned(k) || k === G.weapon); switchWeapon(w[(w.indexOf(G.weapon) + 1) % w.length]); }
   if (input.pick) switchWeapon(WEAPONS[input.pick - 1]);
   if (G.switchT > 0) G.switchT = Math.max(0, G.switchT - dt);
   if (G.weapon === 'katana') {
@@ -1778,7 +1780,7 @@ function startTalk() {
 function renderTalk(voice) {
   const t = G.talk, [who, text] = t.lines[t.i], last = t.gift && t.i === t.lines.length - 1;
   $('dlg-name').textContent = who; $('dlg-name').classList.toggle('me', who === '나'); $('dlg-text').textContent = text;
-  $('dlg-choices').innerHTML = last ? GIFTS.map((g, i) => `<button data-gift="${i}" class="${i === t.sel ? 'sel' : ''}"><i>${i + 1}</i><b>${g[1]}</b><small>${g[2]}</small></button>`).join('') : '';
+  $('dlg-choices').innerHTML = last ? GIFTS.map((g, i) => `<button data-gift="${i}" class="${i === t.sel ? 'sel' : ''}"><i>${i + 1}</i><b>${g[1]}</b><small>${owned(g[0]) ? g[2] : '기사가 쓰는 중 · 그대로 두기'}</small></button>`).join('') : '';
   $('dlg-hint').textContent = last ? (input.device === 'touch' ? '줄 무기를 누르세요' : input.device === 'pad' ? '↑↓ 고르기 · A 주기' : '숫자 1~3으로 주기') : input.device === 'touch' ? '눌러서 계속' : input.device === 'pad' ? 'A 계속' : `${keyName(settings.kb.talk)} / 클릭으로 계속`;
   if (who === '고양이') sfx.meow(CAVE.cat.position, 1);
   if (voice && who === '기사') speak(text, { rate: 0.8, pitch: 0.3 });
@@ -1788,10 +1790,11 @@ function advanceTalk(gift) {
   if (t.i < t.lines.length - 1) { t.i++; t.wait = 0.25; renderTalk(true); return; }
   if (!t.gift) { G.talk = null; showDialog(false); endGame(true); return; } // 고양이와의 대화가 끝나면 엔딩
   if (gift === undefined) return;
-  const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift];
+  const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift], back = a.weapon !== k && a.weapon;
   a.joined = true; a.weapon = k; a.cd = 0.5; knight.setWeapon(k);
+  if (!owned(G.weapon)) switchWeapon(back || WEAPONS.find(owned), true); // 들고 있던 걸 줬으면 돌려받은 무기나 남은 무기로
   G.talk = null; showDialog(false); clearInput(); inputGrace = 0.3; sfx.pickup();
-  pickupToast(first ? `기사가 ${name}${k === 'katana' ? '를' : '을'} 들고 합류했다` : `기사에게 ${name}${k === 'katana' ? '를' : '을'} 줬다`);
+  pickupToast(first ? `기사가 ${name}${k === 'katana' ? '를' : '을'} 들고 합류했다` : back ? `기사에게 ${name}${k === 'katana' ? '를' : '을'} 주고 ${WEAPON_NAME[back]}${back === 'katana' ? '를' : '을'} 돌려받았다` : `기사가 ${name}${k === 'katana' ? '를' : '을'} 계속 쓴다`);
   if (first) speak('네 뒤는 내가 맡지', { rate: 0.8, pitch: 0.3 });
 }
 function updateTalk(dt, pad) {
@@ -1949,6 +1952,9 @@ function updateHUD(dt) {
   ui.slotGun.classList.toggle('sel', G.weapon === 'gun'); ui.slotSg.classList.toggle('sel', G.weapon === 'shotgun'); ui.slotKat.classList.toggle('sel', melee);
   ui.slotAmmo.textContent = `${ak.mag} / ${ak.res}`; ui.slotAmmo.classList.toggle('low', ak.mag <= GUNS.gun.low);
   ui.slotSgAmmo.textContent = `${sg.mag} / ${sg.res}`; ui.slotSgAmmo.classList.toggle('low', sg.mag <= GUNS.shotgun.low);
+  for (const [k, el] of [['gun', ui.slotGun], ['katana', ui.slotKat], ['shotgun', ui.slotSg]]) el.classList.toggle('given', !owned(k));
+  if (!owned('gun')) ui.slotAmmo.textContent = '기사가 사용 중'; if (!owned('shotgun')) ui.slotSgAmmo.textContent = '기사가 사용 중';
+  $('slot-katam').textContent = owned('katana') ? '근접' : '기사가 사용 중';
   const kb = input.device === 'kb', pad = input.device === 'pad';
   ui.keyGun.textContent = kb ? '1' : pad ? 'Y' : ''; ui.keyKat.textContent = kb ? '2' : pad ? 'Y' : ''; ui.keySg.textContent = kb ? '3' : pad ? 'Y' : '';
   ui.slotState.textContent = G.switchT > 0 ? '교체 중…' : `들고 있음: ${WEAPON_NAME[G.weapon]}`;
