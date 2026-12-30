@@ -847,7 +847,8 @@ let G; // 게임 상태
 const player = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: true };
 const enemies = [], pickups = [];
 
-const D = () => DIFFICULTY[G?.diff || settings.difficulty];
+const D = () => DIFFICULTY[SBX()?.diff || G?.diff || settings.difficulty]; // 샌드박스는 자기 난이도를 따로 씀
+const cleave = () => SBX()?.cleave ?? !!D().cleave; // 카타나 다중 타격 (기사 카타나도 같이)
 // 샌드박스: G.sandbox면 settings.sandbox 값을 실시간으로 읽음 (게임 중 일시정지 → 샌드박스 조정으로 바로 바뀜)
 const SBX = () => (G?.sandbox ? settings.sandbox : null);
 function pstat() {
@@ -1472,7 +1473,7 @@ function meleeHit() {
     if (score < bestScore) { bestScore = score; best = e; }
   }
   if (!best) return;
-  const targets = D().cleave ? inArc : [best], dmg = pstat().kat * (targets.length > 1 ? KATANA.multi : 1);
+  const targets = cleave() ? inArc : [best], dmg = pstat().kat * (targets.length > 1 ? KATANA.multi : 1);
   for (const e of targets) {
     hitCenter(e, e.hb[1], _mt);
     e.hp -= dmg; e.flash = 0.12;
@@ -1708,7 +1709,7 @@ function updateAlly(dt) {
   if (knight.update(dt, a.speed, pitch)) { // 칼이 닿는 순간: 쉬움·보통은 앞쪽 모두, 어려움·악몽은 한 마리
     const fx = Math.sin(a.mesh.rotation.y), fz = Math.cos(a.mesh.rotation.y);
     const inArc = enemies.filter(e => { const ex = e.mesh.position.x - m.x, ez = e.mesh.position.z - m.z, d = Math.hypot(ex, ez) || 1; return !e.dying && d < 2.2 + e.scale * 0.5 && (ex * fx + ez * fz) / d > 0.5 && allyCanWalk(a, e.mesh.position); });
-    const hits = D().cleave ? inArc : inArc.filter(e => e === a.target).slice(0, 1);
+    const hits = cleave() ? inArc : inArc.filter(e => e === a.target).slice(0, 1);
     for (const e of hits) { e.stun = e.boss ? 0.1 : 0.35; e.backoff = e.boss ? 0.5 : 4; burst(hitCenter(e, e.hb[1], _at), 0x881111, 8, 4); hurtByAlly(e, W.dmg * (hits.length > 1 ? KATANA.multi : 1)); }
     if (hits.length) sfx.slash(m);
   }

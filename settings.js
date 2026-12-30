@@ -44,6 +44,7 @@ export const DEFAULTS = {
   // 샌드박스 모드 (메인 메뉴 → 샌드박스). 배율(×)은 일반 게임 값 대비
   rev: 3, // 기본값을 바꿨을 때 저장된 옛 기본값을 한 번 옮기기 위한 번호
   sandbox: {
+    diff: 'normal', cleave: true,
     waves: 18, startWave: 1, midEvery: 6, finalBoss: true, bossCount: 1, breakTime: 7,
     count: 1, hp: 1, dmg: 1, speed: 1, size: 1, teleport: true,
     midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.95,
@@ -75,6 +76,7 @@ export const settings = (() => {
       if (s.sandbox.finalSpeed === 0.62) s.sandbox.finalSpeed = DEFAULTS.sandbox.finalSpeed;
     }
     if (old && (old.rev || 1) < 3 && s.sandbox.stamina === 100) s.sandbox.stamina = DEFAULTS.sandbox.stamina; // rev 3: 기본 스태미나 상향
+    if (old && !old.sandbox?.diff) { s.sandbox.diff = s.difficulty; s.sandbox.cleave = !!DIFFICULTY[s.difficulty]?.cleave; } // 예전 샌드박스는 일반 난이도를 따라갔음
     s.rev = DEFAULTS.rev;
     return s;
   } catch { return structuredClone(DEFAULTS); }
