@@ -225,3 +225,18 @@ body { --boss: 0; --bh: 30px; }
   .slot img { height: 26px; }
   .slot .nm { font-size: 11px; } .slot .am { font-size: 10px; }
 }
+
+/* 기사와 대화 */
+#prompt { position: absolute; left: 50%; top: 64%; transform: translateX(-50%); padding: 6px 16px; font-size: 17px; color: #fff; background: rgba(10,30,20,.75); border: 1px solid #46e88a; opacity: 0; transition: opacity .15s; }
+#prompt.show { opacity: 1; }
+#dialog { position: fixed; left: 50%; bottom: 5vh; transform: translateX(-50%); width: min(760px, 92vw); z-index: 8; padding: 16px 22px; background: rgba(12,8,18,.93); border: 1px solid #7a4bb0; cursor: pointer; }
+#dlg-name { color: #c79bff; font-size: 17px; letter-spacing: 2px; } #dlg-name.me { color: #8fd0ff; }
+#dlg-text { margin: 6px 0 10px; font-size: 20px; line-height: 1.5; color: #fff; }
+#dlg-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#dlg-choices button { position: relative; padding: 10px 12px; text-align: left; color: #ddd; background: #1a1420; border: 1px solid #463060; cursor: pointer; }
+#dlg-choices button.sel { border-color: #c79bff; background: #34204c; }
+#dlg-choices b { font-size: 17px; } #dlg-choices i { font-style: normal; color: #c79bff; margin-right: 8px; } #dlg-choices small { display: block; color: #aaa; margin-top: 2px; }
+#dlg-hint { display: block; margin-top: 8px; text-align: right; color: #999; font-size: 13px; }
+#touch .talkbtn { display: none; left: 50%; bottom: 16%; margin-left: calc(-32px * var(--ts)); border-color: #46e88a; opacity: 1; }
+#touch.cantalk .talkbtn { display: block; }
+@media (pointer: coarse) { #prompt { display: none; } #dialog { padding: 10px 16px; bottom: 10px; } #dlg-text { font-size: 16px; margin: 4px 0 8px; } #dlg-choices button { padding: 10px; } }

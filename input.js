@@ -5,7 +5,7 @@ export const input = {
   moveX: 0, moveY: 0,       // -1..1 (y+ = 앞)
   lookX: 0, lookY: 0,       // 이번 프레임 회전량 (라디안)
   fire: false, aim: false, sprint: false,
-  jump: false, slide: false, reload: false, pause: false, weapon: false, pick: 0, // 이번 프레임에 눌림 (엣지), pick: 1=AK 2=칼 3=샷건
+  jump: false, slide: false, talk: false, reload: false, pause: false, weapon: false, pick: 0, // 이번 프레임에 눌림 (엣지), pick: 1=AK 2=칼 3=샷건
   jumpHeld: false, descend: false, // 누르고 있는 중 (샌드박스 날기: 위로 / 아래로)
   sbGod: false, sbFly: false,      // 샌드박스 PC 단축키 G / F (엣지)
   device: 'kb',             // 마지막으로 사용한 장치: kb | pad | touch
@@ -186,7 +186,7 @@ export function initInput(cv) {
 export function pollInput(dt, adsAmount) {
   const kb = settings.kb, s = settings;
   const k = c => down.has(c);
-  let mx = 0, my = 0, lx = 0, ly = 0, fire = false, aimHeld = false, sprintHeld = false, jump = false, slide = false, reload = false, pause = false, weapon = false;
+  let mx = 0, my = 0, lx = 0, ly = 0, fire = false, aimHeld = false, sprintHeld = false, jump = false, slide = false, talk = false, reload = false, pause = false, weapon = false;
   let descend = k('ControlLeft') || k('KeyC');
 
   // 키보드/마우스
@@ -195,7 +195,7 @@ export function pollInput(dt, adsAmount) {
   const ms = 0.0022 * s.mouseSens * (adsAmount > 0.5 ? 0.6 : 1);
   lx -= mouseDX * ms; ly -= mouseDY * ms * (s.mouseInvertY ? -1 : 1);
   mouseDX = mouseDY = 0;
-  fire ||= k(kb.fire); jump ||= k(kb.jump); slide ||= k(kb.slide); reload ||= k(kb.reload); pause ||= k(kb.pause); weapon ||= k(kb.weapon);
+  fire ||= k(kb.fire); jump ||= k(kb.jump); slide ||= k(kb.slide); talk ||= k(kb.talk); reload ||= k(kb.reload); pause ||= k(kb.pause); weapon ||= k(kb.weapon);
   const pick1 = k('Digit1'), pick2 = k('Digit2'), pick3 = k('Digit3');
   const kbAim = k(kb.aim), kbSprint = k(kb.sprint);
 
@@ -214,7 +214,7 @@ export function pollInput(dt, adsAmount) {
     if (btn(p, P.fire)) { fire = true; input.device = 'pad'; }
     padAim = btn(p, P.aim); padSprint = btn(p, P.sprint);
     descend ||= btn(p, 1); // B
-    jump ||= btn(p, P.jump); slide ||= btn(p, P.slide); reload ||= btn(p, P.reload); pause ||= btn(p, P.pause); weapon ||= btn(p, P.weapon);
+    jump ||= btn(p, P.jump); slide ||= btn(p, P.slide); talk ||= btn(p, P.talk); reload ||= btn(p, P.reload); pause ||= btn(p, P.pause); weapon ||= btn(p, P.weapon);
     if (p.buttons.some(b => b.pressed)) input.device = 'pad';
   }
 
@@ -225,7 +225,7 @@ export function pollInput(dt, adsAmount) {
     lx -= touch.ldx * ts; ly -= touch.ldy * ts; touch.ldx = touch.ldy = 0;
     const B = touch.buttons, E = touch.edges;
     descend ||= 'descend' in B; jump ||= 'jump' in B;
-    fire ||= 'fire' in B; jump ||= !!E.jump; slide ||= !!E.slide; reload ||= !!E.reload; pause ||= !!E.pause; weapon ||= !!E.weapon;
+    fire ||= 'fire' in B; jump ||= !!E.jump; slide ||= !!E.slide; talk ||= !!E.talk; reload ||= !!E.reload; pause ||= !!E.pause; weapon ||= !!E.weapon;
     if (E.aim) aimToggled = !aimToggled;     // 터치 조준은 토글
     if (E.sprint) sprintToggled = !sprintToggled;
     touch.edges = {};
@@ -248,7 +248,7 @@ export function pollInput(dt, adsAmount) {
   input.fire = fire; input.aim = aimHeld || aimToggled; input.sprint = sprintHeld || sprintToggled;
   input.jumpHeld = jump; input.descend = descend;
   input.sbGod = edge('sbGod', k('KeyG')); input.sbFly = edge('sbFly', k('KeyF'));
-  input.jump = edge('jump', jump); input.slide = edge('slide', slide); input.reload = edge('reload', reload); input.pause = edge('pause', pause);
+  input.jump = edge('jump', jump); input.slide = edge('slide', slide); input.talk = edge('talk', talk); input.reload = edge('reload', reload); input.pause = edge('pause', pause);
   input.weapon = edge('weapon', weapon) || wheelSwap; wheelSwap = false;
   input.pick = edge('pick1', pick1) ? 1 : edge('pick2', pick2) ? 2 : edge('pick3', pick3) ? 3 : 0;
 }

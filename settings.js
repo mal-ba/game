@@ -22,7 +22,7 @@ export const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'M
 
 export const ACTIONS = {
   forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽',
-  sprint: '달리기', jump: '점프', slide: '슬라이딩', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (AK → 카타나 → 샷건)', pause: '일시정지',
+  sprint: '달리기', jump: '점프', slide: '슬라이딩', talk: '대화 (기사)', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (AK → 카타나 → 샷건)', pause: '일시정지',
 };
 
 export const DEFAULTS = {
@@ -34,10 +34,10 @@ export const DEFAULTS = {
   music: 0.5,
   voice: true, // 자막 음성 읽기
   // PC
-  kb: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', slide: 'KeyC', reload: 'KeyR', fire: 'Mouse0', aim: 'Mouse2', weapon: 'KeyQ', pause: 'KeyP' },
+  kb: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', slide: 'KeyC', talk: 'KeyE', reload: 'KeyR', fire: 'Mouse0', aim: 'Mouse2', weapon: 'KeyQ', pause: 'KeyP' },
   mouseSens: 1.0, mouseInvertY: false, aimMode: 'hold', sprintMode: 'hold',
   // Xbox
-  pad: { fire: 7, aim: 6, jump: 0, slide: 1, reload: 2, sprint: 10, weapon: 3, pause: 9 },
+  pad: { fire: 7, aim: 6, jump: 0, slide: 1, talk: 5, reload: 2, sprint: 10, weapon: 3, pause: 9 },
   padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
   // 휴대폰
   touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprintMode: 'button', // 이전 이름 touchSprint('auto' 기본값)는 버리고 버튼 전용으로 초기화
