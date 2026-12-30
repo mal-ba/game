@@ -30,14 +30,16 @@ const CFG = {
 // 총기. low: 이 발수부터 재장전 안내, drop: 귀신이 탄약을 떨어뜨릴 확률
 // 샷건 한 발 = AK 데미지 × dmgMul 을 pellets 개로 나눔. 산탄이 퍼져서 멀면 덜 맞고, 옆 귀신도 맞음. spread: 퍼짐 반각(라디안)
 const GUNS = {
-  gun: { name: 'AK-47', mag: 30, start: 150, max: 300, reload: 2.3, interval: 0.1, low: 7, drop: 0.55 },
+  gun: { name: 'AK-47', mag: 30, start: 150, max: 300, reload: 2.3, interval: 0.1, low: 7, drop: 0.55, near: 25, min: 0.2 },
   shotgun: { name: '샷건', mag: 5, start: 10, max: 30, reload: 2.6, interval: 0.75, low: 1, drop: 0.35, dropN: [2, 4], dropBoss: 12, // dropN: 한 번에 떨어지는 발수
-    dmgMul: 2.5, pellets: 10, spread: 0.06, adsSpread: 0.042, range: 90, fall: [12, 50, 0.4] }, // fall: 12m부터 줄어 50m에서 산탄 하나당 40%
+    dmgMul: 2.5, pellets: 10, spread: 0.06, adsSpread: 0.042, range: 90, near: 10, min: 0.1, bodyR: 0.7 }, // bodyR: 귀신 몸을 원으로 봤을 때 반경 (멀리서 산탄이 몇 개나 맞을지 어림)
 };
+// 거리 반비례 대미지: near(m)까지는 100%, 그 뒤로 near/거리 (두 배 멀면 절반), 최소 min
+const falloff = (gun, d) => Math.max(GUNS[gun].min, Math.min(1, GUNS[gun].near / d));
 const WEAPONS = ['gun', 'katana', 'shotgun'], WEAPON_NAME = { gun: 'AK-47', katana: '카타나', shotgun: '샷건' }; // 순서 = 숫자키 1·2·3
 const SHELF = { count: { villa: 3, apt: 4 }, height: 1.9, chance: 0.4, shells: [2, 4] }; // 집 선반: 웨이브마다 선반 하나당 chance 확률로 샷건 탄약
 // 동료 기사: wave 웨이브를 깨면 무작위 집 안에 나타남. 체력 무한(귀신은 플레이어만 노림), 탄약 무한
-// range: 이 거리 안의 귀신을 공격, cd: 공격 간격, dmg: 한 번 대미지 (샷건은 거리에 따라 줄어듦)
+// range: 이 거리 안의 귀신을 공격, cd: 공격 간격, dmg: 한 번 대미지 (총은 거리에 반비례해 줄어듦)
 const ALLY = {
   wave: 6, walk: 3, run: 8.5, sprint: 12,
   gun: { range: 45, cd: 0.22, dmg: 17, acc: 0.8 }, shotgun: { range: 18, cd: 1.05, dmg: 85, acc: 1 }, katana: { range: 16, cd: 0.95, dmg: 50 },
@@ -1013,7 +1015,7 @@ function shoot() {
   addTracer(muzzle.getWorldPosition(new THREE.Vector3()), end);
   if (h.e) {
     G.hits++;
-    h.e.hp -= pstat().gun * (h.head ? CFG.headMul : 1) * (h.d > 120 ? 0.7 : 1); h.e.flash = 0.08;
+    h.e.hp -= pstat().gun * (h.head ? CFG.headMul : 1) * falloff('gun', h.d); h.e.flash = 0.08;
     burst(end, h.head ? 0xff2222 : 0x881111, h.head ? 10 : 6);
     hitMarker(h.head); sfx.hit(h.head);
     if (h.e.hp <= 0) killEnemy(h.e, h.head);
@@ -1061,15 +1063,18 @@ function traceShot(ro, rd, range) {
 function blastPellets() {
   const W = GUNS.shotgun, ro = camera.getWorldPosition(new THREE.Vector3()), mz = muzzleSg.getWorldPosition(new THREE.Vector3());
   const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-  const sp = W.spread + (W.adsSpread - W.spread) * G.ads, dmg = pstat().gun * W.dmgMul / W.pellets; let any = false, anyHead = false;
+  const sp = W.spread + (W.adsSpread - W.spread) * G.ads, dmg = pstat().gun * W.dmgMul, taken = new Map(); let any = false, anyHead = false;
   for (let i = 0; i < W.pellets; i++) {
     const r = sp * Math.sqrt((i + Math.random()) / W.pellets), a = i * 2.4 + Math.random() * 0.8; // 원 안에 고르게
     const rd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize();
     const h = traceShot(ro, rd, W.range), end = ro.clone().addScaledVector(rd, h.d);
     addTracer(mz, end);
     if (h.e) {
-      const [n, f, m] = W.fall;
-      h.e.hp -= dmg * (h.head ? CFG.headMul : 1) * (1 - (1 - m) * Math.min(1, Math.max(0, (h.d - n) / (f - n)))); h.e.flash = 0.08;
+      // 퍼져서 빗나가는 몫까지 합친 한 발 총합이 거리에 반비례하게: 이 거리에서 제대로 겨눴을 때 맞을 산탄 수(need)로 나눠 줌
+      // 몸이 커서 더 많이 맞아도 한 마리가 받는 총합은 넘지 않음
+      const need = Math.min(W.pellets, Math.max(1, W.pellets * (W.bodyR / (sp * h.d)) ** 2)), had = taken.get(h.e) || 0, part = Math.min(1, need - had);
+      if (part > 0) { taken.set(h.e, had + part); h.e.hp -= dmg * part / need * (h.head ? CFG.headMul : 1) * falloff('shotgun', h.d); }
+      h.e.flash = 0.08;
       any = true; anyHead ||= h.head; burst(end, h.head ? 0xff2222 : 0x881111, 3);
       if (h.e.hp <= 0) killEnemy(h.e, h.head); // 죽으면 남은 산탄은 뒤로 지나감
     } else if (h.surf) burst(end, SURF[h.surf], 2, 3);
@@ -1703,7 +1708,7 @@ function updateAlly(dt) {
       knight.fire(); const mz = knight.muzzle(new THREE.Vector3()), sg = a.weapon === 'shotgun'; sg ? sfx.blast(m) : sfx.shot(m);
       const hit = Math.random() < W.acc, n = sg ? 6 : 1;
       for (let i = 0; i < n; i++) { const s = hit ? (sg ? 0.5 : 0.1) * T.scale : 1.6; addTracer(mz, _at.clone().add(new THREE.Vector3((Math.random() - .5) * s, (Math.random() - .5) * s, (Math.random() - .5) * s))); }
-      if (hit) { burst(_at, 0x881111, 4); hurtByAlly(T, W.dmg * (sg ? 1 - 0.6 * Math.min(1, Math.max(0, (td - 6) / 12)) : 1)); }
+      if (hit) { burst(_at, 0x881111, 4); hurtByAlly(T, W.dmg * falloff(a.weapon, td)); }
     }
   }
   if (knight.update(dt, a.speed, pitch)) { // 칼이 닿는 순간: 쉬움·보통은 앞쪽 모두, 어려움·악몽은 한 마리
@@ -2070,4 +2075,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
