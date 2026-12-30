@@ -144,6 +144,9 @@ function houseBlocked(x, z, feet) {
     if (g.ceil[i] > 0 && feet < H.y + g.top[i] / 100 - LEDGE && feet + HEAD > H.y + g.ceil[i] / 100 + LEDGE) return true; // 지붕 옆면. 살짝 닿는 정도는 resolveY 가 아래로 눌러 줌
     if (g.floor[i] >= 0 && H.y + g.floor[i] / 100 - feet > 0.5) return true;
   }
+  for (const d of doors) if (doorShut(d) && Math.abs(x - d.wx) + Math.abs(z - d.wz) < 4 && feet < d.H.y + d.y + d.h && feet + HEAD > d.H.y + d.y) {
+    const [lx, lz] = toLocal(d.H, x, z); if (Math.abs(lx - d.x) < d.w / 2 && Math.abs(lz - d.z) < 0.1) return true;
+  }
   return false;
 }
 const BODY = [[0, 0], [0.28, 0], [-0.28, 0], [0, 0.28], [0, -0.28]];
@@ -242,6 +245,11 @@ function houseHit(ro, rd, maxD) {
     for (let t = t0; t < t1; t += 0.12) {
       const x = ro.x + rd.x * t, y = ro.y + rd.y * t, z = ro.z + rd.z * t, i = houseCellOf(H, x, z);
       if (i >= 0 && y < H.y + H.g.top[i] / 100 && ((H.g.flags[i] & 1) ? y > H.y - 0.5 : H.g.ceil[i] > 0 && y > H.y + H.g.ceil[i] / 100)) { best = t; break; }
+    }
+    for (const d of doors) if (d.H === H && doorShut(d)) { // 닫힌 문
+      const [lx, lz] = toLocal(H, ro.x, ro.z), dx = rd.x * H.c - rd.z * H.s, dz = rd.x * H.s + rd.z * H.c; if (Math.abs(dz) < 1e-6) continue;
+      const t = (d.z - lz) / dz, y = ro.y + rd.y * t - H.y - d.y;
+      if (t > 0.05 && t < (best > 0 ? best : maxD) && Math.abs(lx + dx * t - d.x) < d.w / 2 && y > 0 && y < d.h) best = t;
     }
   }
   return best;
@@ -371,7 +379,90 @@ function moveEnemy(e, sx, sz) {
     if (H.nav.free(mask, x + lx, z + lz)) { x += lx; z += lz; }
     else if (H.nav.free(mask, x + lx, z)) x += lx;
     else if (H.nav.free(mask, x, z + lz)) z += lz;
+    const [px, pz] = toLocal(H, m.x, m.z), dr = doorAhead(H, px, pz, x, z);
+    if (dr && !pushDoor(dr, e)) return; // 닫힌 문 앞에서 멈춤
     [m.x, m.z] = toWorld(H, x, z);
+  }
+}
+// ── 문: 건물 출입구마다 하나. 플레이어는 대화 키로 여닫고, 귀신은 DOOR.bash초 두드린 뒤 열어젖히고, 기사는 바로 엶 ──
+// 자리는 집 로컬 좌표 (모두 로컬 X축을 따라 난 구멍). y = 바닥, h = 문 높이, wall = 문 위를 벽으로 메울 높이
+const DOOR = { bash: 1.2, speed: 3.2, reach: 2.2 };
+const DOORWAYS = {
+  villa: [{ x: -1.36, z: -3.84, w: 2.54, y: 0.35, h: 1.9 }, { x: 0.19, z: 4.28, w: 0.84, y: 0.36, h: 2.2 }],
+  apt: [{ x: 4.97, z: -8.62, w: 1.62, y: 0.1, h: 2.1, wall: 0.3 }],
+};
+const doors = []; // { H, x, z, w, y, h, wx, wz, leaves, want(0 닫힘/1 열림), open(0~1), dir, first, last }
+const doorShut = d => !d.want || d.open < 0.4;
+function doorAhead(H, x0, z0, x1, z1) { // 이 걸음이 닫힌 문에 막히는지
+  for (const d of doors) if (d.H === H && doorShut(d) && Math.abs(x1 - d.x) < d.w / 2 + 0.1) {
+    const a = z0 - d.z, b = z1 - d.z; if (a * b <= 0 || (Math.abs(b) < 0.3 && Math.abs(b) < Math.abs(a))) return d;
+  }
+  return null;
+}
+function pushDoor(d, e) { // 막힌 귀신이 문을 두드림. 열렸으면 true
+  if (d.want) return !doorShut(d);
+  if (G.time - d.last > 0.5) { d.first = G.time; d.knock = 0; }
+  d.last = G.time;
+  if (e === G.ally || G.time - d.first >= DOOR.bash) { setDoor(d, 1, toLocal(d.H, e.mesh.position.x, e.mesh.position.z)[1]); return false; }
+  if (G.time - d.first >= d.knock) { d.knock += 0.38; sfx.knock(d.pos); }
+  return false;
+}
+function setDoor(d, want, fromZ = 0) {
+  if (d.want === want) return; d.want = want; d.last = -9;
+  if (want) { if (d.open < 0.05) d.dir = fromZ < d.z ? -1 : 1; } // 여는 쪽에서 먼 쪽으로 열림
+  sfx.door(d.pos, want);
+}
+function doorway(d) { // 문을 닫을 때 걸리는 몸이 있는지
+  const inWay = p => { const [x, z] = toLocal(d.H, p.x, p.z); return Math.abs(x - d.x) < d.w / 2 + 0.3 && Math.abs(z - d.z) < 0.5 && Math.abs(p.y - d.H.y - d.y) < 2; };
+  return inWay(player.pos) || enemies.some(e => !e.dying && inWay(e.mesh.position)) || (G.ally && inWay(G.ally.mesh.position));
+}
+let allyPrompt = '';
+function updateDoors(dt) {
+  let near = null, nd = DOOR.reach; const p = player.pos, fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
+  for (const d of doors) {
+    const o = d.want ? Math.min(1, d.open + dt * DOOR.speed) : Math.max(0, d.open - dt * DOOR.speed);
+    if (o !== d.open) { d.open = o; poseDoor(d); }
+    if (Math.abs(p.y - d.H.y - d.y) > 1.5) continue;
+    const [lx, lz] = toLocal(d.H, p.x, p.z), cx = Math.max(d.x - d.w / 2, Math.min(d.x + d.w / 2, lx)), dist = Math.hypot(lx - cx, lz - d.z); if (dist >= nd) continue;
+    const [wx, wz] = toWorld(d.H, (cx + d.x) / 2, d.z), l = Math.hypot(wx - p.x, wz - p.z); // 문 쪽을 보고 있을 때만
+    if (l > 0.4 && ((wx - p.x) * fx + (wz - p.z) * fz) / l < 0.4) continue;
+    near = d; nd = dist;
+  }
+  if (G.talk) return;
+  const key = input.device === 'kb' ? `${keyName(settings.kb.talk)} · ` : input.device === 'pad' ? `${PAD_NAMES[settings.pad.talk]} · ` : '';
+  const text = allyPrompt || (near ? key + (near.want ? '문 닫기' : '문 열기') : '');
+  if (text !== promptText) document.querySelector('.talkbtn').textContent = allyPrompt || !near ? '대화' : near.want ? '문 닫기' : '문 열기';
+  setPrompt(text);
+  if (near && !allyPrompt && input.talk) {
+    if (near.want && doorway(near)) pickupToast('문에 걸려서 닫히지 않음'); else setDoor(near, near.want ? 0 : 1, toLocal(near.H, p.x, p.z)[1]);
+  }
+}
+function poseDoor(d) { const k = d.open * d.open * (3 - 2 * d.open) * 1.75; for (const l of d.leaves) l.rotation.y = l.userData.side * d.dir * k; }
+function resetDoors() { for (const d of doors) { d.want = d.open = 0; d.dir = 1; d.first = d.last = -9; d.knock = 0; poseDoor(d); } }
+function clearDoorway(g, o) { // 문 구멍 안의 격자: 벽으로 잡힌 칸을 비우고(옆문이 좁아 못 지나가던 문제), 꺼지거나 솟은 바닥을 문턱 높이로
+  for (let k = 0; k < g.nz; k++) for (let i = 0; i < g.nx; i++) {
+    const x = g.x0 + (i + .5) * g.cell, z = g.z0 + (k + .5) * g.cell, c = k * g.nx + i;
+    if (Math.abs(x - o.x) > o.w / 2 - 0.1 || Math.abs(z - o.z) > 0.7) continue;
+    if (g.flags[c] & 1) { g.flags[c] = 2; g.floor[c] = Math.round(o.y * 100); }
+    else if (g.floor[c] < o.y * 100 - 5) g.floor[c] = Math.round(o.y * 100);
+  }
+}
+function buildDoors(leafGeo, frameGeo) {
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }), fillMat = new THREE.MeshLambertMaterial({ color: 0xc9c5b8 });
+  const IN = 0.358, OUT = 0.429; // 문틀 안쪽·바깥쪽 반폭 (tools/bake_door.py)
+  for (const H of HOUSES) for (const o of DOORWAYS[H.kind]) {
+    const s = o.h / 1.9, half = o.w / 2 - (OUT - IN) * s, n = o.w > 1.25 ? 2 : 1, [wx, wz] = toWorld(H, o.x, o.z); // 넓으면 두 짝
+    const root = new THREE.Group(); root.position.set(wx, H.y + o.y, wz); root.rotation.y = H.yaw; scene.add(root);
+    const fg = frameGeo.clone(), P = fg.attributes.position; // 기둥 굵기는 두고 사이만 늘림
+    for (let i = 0; i < P.count; i++) { const x = P.getX(i), a = Math.abs(x); P.setX(i, a < IN ? x / IN * half : Math.sign(x) * (half + (a - IN) * s)); }
+    root.add(new THREE.Mesh(fg, mat)); root.children[0].scale.set(1, s, 1);
+    const d = { H, ...o, wx, wz, pos: new THREE.Vector3(wx, H.y + o.y + 1.2, wz), leaves: [] };
+    for (let k = 0; k < n; k++) { // 원본은 경첩이 +x 쪽. 왼쪽 짝은 뒤집어서 (z축 회전 180° = x·z 반전, 앞뒤가 같은 모양)
+      const pivot = new THREE.Group(), m = new THREE.Mesh(leafGeo, mat), left = k === 1; pivot.position.x = left ? -half : half; pivot.userData.side = left ? 1 : -1;
+      m.scale.set(half * 2 / n / (IN * 2), s, 1); if (left) m.rotation.y = Math.PI; pivot.add(m); root.add(pivot); d.leaves.push(pivot);
+    }
+    if (o.wall) { const f = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.wall, 0.16), fillMat); f.position.y = o.h + o.wall / 2; root.add(f); }
+    doors.push(d);
   }
 }
 const _wo = new THREE.Vector3(), _wd = new THREE.Vector3();
@@ -632,6 +723,16 @@ const sfx = {
     const g2 = AC.createGain(); env(g2, t, .005, 1.4, .8); n.connect(f).connect(g2).connect(out); n.start(t, Math.random()); n.stop(t + 1);
   },
   die(pos) { this.scream(pos, 0.6); },
+  knock(pos) { // 귀신이 문을 두드림
+    if (!AC) return; const t = AC.currentTime, out = spatial(pos), o = AC.createOscillator(), g = AC.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(55, t + .12); env(g, t, .003, 1.5, .16); o.connect(g).connect(out); o.start(t); o.stop(t + .2);
+  },
+  door(pos, open) { // 삐걱 + 닫힐 때 쿵
+    if (!AC) return; const t = AC.currentTime, out = spatial(pos), o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(open ? 95 : 130, t); o.frequency.linearRampToValueAtTime(open ? 150 : 90, t + .3); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 5;
+    env(g, t, .04, .5, .28); o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + .36);
+    if (!open) setTimeout(() => this.knock(pos), 280);
+  },
   swing() {
     if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
     const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(3500, t + .18);
@@ -718,7 +819,7 @@ function makeIcon(geo, id, tilt) {
   r.dispose(); r.forceContextLoss?.();
 }
 async function loadAssets() {
-  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat'];
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat', 'door_leaf', 'door_frame'];
   const [loaded, houseGrids] = await Promise.all([Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`))),
     Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=2`).then(r => r.json())))]);
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
@@ -783,6 +884,7 @@ async function loadAssets() {
   for (const g2 of [matronGeoHi, matronGeoLow]) { g2.computeVertexNormals(); g2.computeBoundingSphere(); }
   matronGeo = QUALITY[settings.quality].lowModel ? matronGeoLow : matronGeoHi;
   buildHouses({ villa: { hi: G2.house_villa, lo: G2.house_villa_lo, grid: houseGrids[0] }, apt: { hi: G2.house_apt, lo: G2.house_apt_lo, grid: houseGrids[1] } });
+  buildDoors(G2.door_leaf, G2.door_frame);
   { const c2 = document.createElement('canvas'); c2.width = c2.height = 64; const x2 = c2.getContext('2d');
     const gr2 = x2.createRadialGradient(32, 32, 0, 32, 32, 32);
     gr2.addColorStop(0, 'rgba(255,230,170,1)'); gr2.addColorStop(.25, 'rgba(255,120,40,.85)'); gr2.addColorStop(1, 'rgba(120,0,0,0)');
@@ -810,6 +912,7 @@ function buildHouses(defs) {
   for (const d of Object.values(defs)) {
     for (const g of [d.hi, d.lo]) { g.computeVertexNormals(); g.computeBoundingSphere(); }
     const j = d.grid; j.floor = Int16Array.from(j.floor); j.top = Int16Array.from(j.top); j.ceil = Int16Array.from(j.ceil); j.flags = Uint8Array.from(j.flags);
+    for (const o of DOORWAYS[d === defs.villa ? 'villa' : 'apt']) clearDoorway(j, o);
     j.shelves = placeShelves(j, SHELF.count[d === defs.villa ? 'villa' : 'apt']);
   }
   for (const H of HOUSES) {
@@ -947,7 +1050,7 @@ function newGame(sandbox = false) {
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
     recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0, ally: null, talk: null, slide: 0, slideCd: 0, slideX: 0, slideZ: 0, slideAmt: 0,
   };
-  G.hp = pstat().hp; G.sta = pstat().sta;
+  G.hp = pstat().hp; G.sta = pstat().sta; resetDoors();
   for (const k in GUNS) G.ammo[k].res = Math.min(resMax(k), ammoN(GUNS[k].start));
   if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
   player.pos.set(0, heightAt(0, 0), 0); player.vel.set(0, 0, 0); player.yaw = 0; player.pitch = 0;
@@ -1715,13 +1818,13 @@ function allyCanWalk(a, p) { // 집 벽에 안 막히고 곧장 갈 수 있는�
 }
 function hurtByAlly(e, dmg) { e.hp -= dmg; e.flash = 0.08; if (e.hp <= 0) killEnemy(e, false); }
 function updateAlly(dt) {
-  const a = G.ally; if (!a) return;
+  const a = G.ally; allyPrompt = ''; if (!a) return;
   const m = a.mesh.position, p = player.pos, dx = p.x - m.x, dz = p.z - m.z, dist = Math.hypot(dx, dz);
   // 대화 안내: 가까이서 기사를 볼 때
   const facing = (-Math.sin(player.yaw) * -dx - Math.cos(player.yaw) * -dz) / (dist || 1);
   const near = dist < 3 && facing > (a.joined ? 0.85 : 0.3) && Math.abs(p.y - m.y) < 1.5 && !wallBetween(a);
   const key = input.device === 'kb' ? `${keyName(settings.kb.talk)} · ` : input.device === 'pad' ? `${PAD_NAMES[settings.pad.talk]} · ` : '';
-  setPrompt(near ? key + (a.joined ? '무기 바꿔 주기' : '대화하기') : '');
+  allyPrompt = near ? key + (a.joined ? '무기 바꿔 주기' : '대화하기') : '';
   if (near && input.talk) { startTalk(); return; }
   if (!a.joined) { if (dist < 9) turnTo(a.mesh, Math.atan2(dx, dz), dt * 4); knight.update(dt, 0); return; }
 
@@ -2074,6 +2177,7 @@ function frame() {
         if (!G.over) updateShocks(dt);
         if (!G.over) updateHouses(dt);
         if (!G.over) updateAlly(dt);
+        if (!G.over) updateDoors(dt);
         if (!G.over) updateFind(dt);
         updatePickups(dt); updateHUD(dt);
         }
@@ -2131,4 +2235,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { propTop, treeGrid, placeCave, startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { doors, setDoor, updateDoors, get prompt() { return promptText; }, propTop, treeGrid, placeCave, startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
