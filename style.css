@@ -126,7 +126,7 @@ button { font-family: inherit; }
 #ammo b.low { color: #f44; }
 #reloadtip { font-size: 16px; color: #fc3; min-height: 20px; }
 #score { position: absolute; top: 20px; right: 30px; font-size: 22px; text-shadow: 0 0 6px #000; color: #ddd; }
-#compass { position: absolute; top: 20px; left: 30px; font-size: 14px; color: #aaa; text-shadow: 0 0 6px #000; }
+#minimap { position: absolute; top: 22px; left: 24px; width: 160px; height: 160px; border-radius: 50%; }
 #vignette { position: absolute; inset: 0; opacity: 0;
   background: radial-gradient(ellipse at center, transparent 45%, rgba(170,0,0,.85) 100%); }
 #fps { position: fixed; left: 8px; top: 4px; z-index: 20; font: 12px monospace; color: #6f6; pointer-events: none; }
@@ -150,6 +150,8 @@ button { font-family: inherit; }
 #touch [data-btn=jump] { right: calc(10px * var(--ts)); bottom: calc(150px * var(--ts)); }
 #touch [data-btn=reload] { right: calc(116px * var(--ts)); bottom: calc(30px * var(--ts)); }
 #touch [data-btn=sprint] { right: calc(190px * var(--ts)); bottom: calc(90px * var(--ts)); }
+#touch [data-btn=slide] { right: calc(190px * var(--ts)); bottom: calc(10px * var(--ts)); }
+#touch.flying [data-btn=slide] { display: none; }
 #touch [data-btn=descend] { right: calc(10px * var(--ts)); bottom: calc(225px * var(--ts)); }
 #touch .flyonly { display: none; }
 #touch.flying .flyonly { display: block; }
@@ -163,7 +165,7 @@ button { font-family: inherit; }
   #bars { left: 16px; bottom: auto; top: 54px; width: 200px; }
   #ammo { right: auto; left: 16px; top: 112px; bottom: auto; text-align: left; }
   #ammo b { font-size: 30px; } #ammo span, #ammo em { font-size: 18px; }
-  #compass { display: none; }
+  #minimap { top: 114px; left: 16px; width: 84px; height: 84px; }
   #wave { font-size: 20px; } #enemies { font-size: 13px; }
   #topbar { top: 56px; }
   #banner { font-size: 28px; } #banner small { font-size: 15px; }
@@ -191,7 +193,7 @@ button { font-family: inherit; }
 #weapons { position: absolute; right: 28px; bottom: 22px; text-align: right; }
 #slot-state { font-size: 13px; color: #ddd; margin-bottom: 6px; text-shadow: 0 0 4px #000; }
 .slots { display: flex; gap: 8px; justify-content: flex-end; }
-.slot { position: relative; width: 150px; padding: 6px 8px 6px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.15);
+.slot { position: relative; width: 132px; padding: 6px 8px 6px; background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.15);
   opacity: .5; transition: opacity .15s, border-color .15s, transform .15s; text-align: left; }
 .slot.sel { opacity: 1; border-color: #e33; background: rgba(90,10,10,.55); transform: translateY(-4px); box-shadow: 0 0 14px rgba(255,40,40,.35); }
 .slot img { display: block; width: 100%; height: 44px; object-fit: contain; }
@@ -209,7 +211,7 @@ button { font-family: inherit; }
   .slot .am { font-size: 12px; color: #eee; }
   #slot-state { display: none; }
   .slots { justify-content: flex-end; gap: 6px; }
-  .slot { width: 96px; padding: 4px 6px; }
+  .slot { width: 76px; padding: 4px 6px; }
   .slot img { height: 26px; }
   .slot .nm { font-size: 11px; } .slot .am { font-size: 10px; }
 }

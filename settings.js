@@ -3,8 +3,9 @@ const KEY = 'momo18.settings.v1';
 
 export const DIFFICULTY = {
   // sta: 스태미나 회복 속도 배율, staDelay: 회복 시작까지 대기(초)
-  easy:      { label: '쉬움',  hp: 0.7, speed: 0.85, dmg: 0.6, ammo: 1.5, sta: 1.2,  staDelay: 0.6, desc: '귀신 약함, 탄약 넉넉, 스태미나 빨리 참' },
-  normal:    { label: '보통',  hp: 1.0, speed: 1.0,  dmg: 1.0, ammo: 1.0, sta: 1.0,  staDelay: 0.8, desc: '기본 밸런스' },
+  // cleave: 카타나가 범위 안의 귀신을 모두 벰 (없으면 한 마리만)
+  easy:      { label: '쉬움',  cleave: true, hp: 0.7, speed: 0.85, dmg: 0.6, ammo: 1.5, sta: 1.2,  staDelay: 0.6, desc: '귀신 약함, 탄약 넉넉, 스태미나 빨리 참, 카타나 다중 타격' },
+  normal:    { label: '보통',  cleave: true, hp: 1.0, speed: 1.0,  dmg: 1.0, ammo: 1.0, sta: 1.0,  staDelay: 0.8, desc: '기본 밸런스, 카타나 다중 타격' },
   hard:      { label: '어려움', hp: 1.3, speed: 1.1,  dmg: 1.4, ammo: 0.8, sta: 0.7,  staDelay: 1.2, desc: '귀신 강화, 탄약 부족, 스태미나 느리게 참' },
   nightmare: { label: '악몽',  hp: 1.6, speed: 1.2,  dmg: 2.0, ammo: 0.6, sta: 0.45, staDelay: 1.8, desc: '한 번 실수하면 끝, 스태미나 아주 느림' },
 };
@@ -21,7 +22,7 @@ export const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'M
 
 export const ACTIONS = {
   forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽',
-  sprint: '달리기', jump: '점프', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (총 ↔ 카타나)', pause: '일시정지',
+  sprint: '달리기', jump: '점프', slide: '슬라이딩', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (AK → 카타나 → 샷건)', pause: '일시정지',
 };
 
 export const DEFAULTS = {
@@ -33,20 +34,21 @@ export const DEFAULTS = {
   music: 0.5,
   voice: true, // 자막 음성 읽기
   // PC
-  kb: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', reload: 'KeyR', fire: 'Mouse0', aim: 'Mouse2', weapon: 'KeyQ', pause: 'KeyP' },
+  kb: { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft', jump: 'Space', slide: 'KeyC', reload: 'KeyR', fire: 'Mouse0', aim: 'Mouse2', weapon: 'KeyQ', pause: 'KeyP' },
   mouseSens: 1.0, mouseInvertY: false, aimMode: 'hold', sprintMode: 'hold',
   // Xbox
-  pad: { fire: 7, aim: 6, jump: 0, reload: 2, sprint: 10, weapon: 3, pause: 9 },
+  pad: { fire: 7, aim: 6, jump: 0, slide: 1, reload: 2, sprint: 10, weapon: 3, pause: 9 },
   padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
   // 휴대폰
   touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprintMode: 'button', // 이전 이름 touchSprint('auto' 기본값)는 버리고 버튼 전용으로 초기화
   // 샌드박스 모드 (메인 메뉴 → 샌드박스). 배율(×)은 일반 게임 값 대비
+  rev: 3, // 기본값을 바꿨을 때 저장된 옛 기본값을 한 번 옮기기 위한 번호
   sandbox: {
     waves: 18, startWave: 1, midEvery: 6, finalBoss: true, bossCount: 1, breakTime: 7,
     count: 1, hp: 1, dmg: 1, speed: 1, size: 1, teleport: true,
-    midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.72,
-    finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.62,
-    playerHP: 100, stamina: 100, gunDmg: 28, katanaDmg: 50, moveSpeed: 1, jump: 1,
+    midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.95,
+    finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.8, shock: true,
+    playerHP: 100, stamina: 140, gunDmg: 28, katanaDmg: 50, moveSpeed: 1, jump: 1,
     god: false, fly: false, flySpeed: 15, infAmmo: false, infStamina: false, healAmount: 35,
   },
 };
@@ -67,7 +69,14 @@ export const settings = (() => {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) freshSettings = false;
-    return merge(DEFAULTS, JSON.parse(raw));
+    const old = JSON.parse(raw), s = merge(DEFAULTS, old);
+    if (old && (old.rev || 1) < 2) { // rev 2: 보스 속도 상향. 손대지 않은 옛 기본값만 새 값으로
+      if (s.sandbox.midSpeed === 0.72) s.sandbox.midSpeed = DEFAULTS.sandbox.midSpeed;
+      if (s.sandbox.finalSpeed === 0.62) s.sandbox.finalSpeed = DEFAULTS.sandbox.finalSpeed;
+    }
+    if (old && (old.rev || 1) < 3 && s.sandbox.stamina === 100) s.sandbox.stamina = DEFAULTS.sandbox.stamina; // rev 3: 기본 스태미나 상향
+    s.rev = DEFAULTS.rev;
+    return s;
   } catch { return structuredClone(DEFAULTS); }
 })();
 
