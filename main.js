@@ -788,6 +788,9 @@ function gainAmmo(gun, n) {
   if (got <= 0) { if (!$('pickup').classList.contains('show')) pickupToast(`${W.name} 예비 탄약 가득 (최대 ${max})`); return 0; }
   A.res += got; pickupToast(`+${got} ${W.name} 탄약${A.res >= max ? ` (최대 ${max})` : ''}`); sfx.pickup(); return got;
 }
+// 아이템 줍기: 몸에 직접 닿아야 함. 수평 TOUCH(m) 안 + 아이템 높이가 발밑~머리 사이 (뛰거나 날아서 위로 지나가면 안 주워짐)
+const TOUCH = 1.2;
+const touching = (x, y, z) => { const p = player.pos; return Math.hypot(x - p.x, z - p.z) < TOUCH && y > p.y - 0.2 && y < p.y + HEAD + 0.2; };
 function resetMedkits() { // 기본 자리부터 채우고, 배수가 1보다 크면 추가 자리까지 (같은 묶음 안에서는 무작위)
   const base = medkits.filter(k => !k.extra).length, n = Math.round(base * (SBX()?.healMul ?? 1));
   const order = medkits.map(k => [k, (k.extra ? 1 : 0) + Math.random()]).sort((a, b) => a[1] - b[1]);
@@ -799,15 +802,14 @@ function updateHouses(dt) {
   if (cave) houseLight.position.set(CAVE.lx, CAVE.y + 2.4, CAVE.lz); // 동굴 안 불빛
   else houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
   if (windGain) windGain.gain.value += ((ind ? 0.025 : 0.08) - windGain.gain.value) * Math.min(1, dt * 3); // 집 안은 바람 소리 작게
-  for (const s of shelves) if (s.n > 0 && Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 1.5 && Math.abs(s.y - player.pos.y) < 1.5 && !wallBetween(s)) {
+  for (const s of shelves) if (s.n > 0 && touching(s.x, s.mesh.position.y, s.z) && !wallBetween(s)) {
     s.n -= gainAmmo('shotgun', s.n); s.mesh.visible = s.n > 0; // 다 못 담으면 남겨 둠
   }
   const max = pstat().hp, heal = SBX()?.healAmount ?? CFG.heal;
   for (const k of medkits) {
     if (k.taken) continue;
     k.mesh.rotation.y += dt * 1.5; k.mesh.position.y = k.y + Math.sin(G.time * 2.5) * 0.06;
-    const dx = k.mesh.position.x - player.pos.x, dz = k.mesh.position.z - player.pos.z;
-    if (dx * dx + dz * dz > 1.6 || Math.abs(k.y - player.pos.y) > 1.5) continue;
+    if (!touching(k.mesh.position.x, k.y, k.mesh.position.z)) continue;
     if (G.hp >= max) { if (!$('pickup').classList.contains('show')) pickupToast('체력 가득'); continue; }
     const got = Math.min(heal, max - G.hp); G.hp += got; k.taken = true; k.mesh.visible = false;
     pickupToast(`+${Math.round(got)} 체력`); sfx.click(1500, .3); sfx.click(2000, .2);
@@ -1857,9 +1859,9 @@ function updatePickups(dt) {
     const p = pickups[i]; p.life -= dt;
     p.mesh.rotation.y += dt * 2; p.mesh.position.y = groundAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
     p.mesh.visible = p.life > 6 || Math.sin(G.time * 20) > 0;
-    const d = Math.hypot(p.mesh.position.x - player.pos.x, p.mesh.position.z - player.pos.z);
+    const q = p.mesh.position;
     // 예비 탄약이 최대면 줍지 않고, 일부만 담으면 나머지는 바닥에 남겨둠
-    if (d < 1.8 && p.life > 0 && !(underRoof(p.mesh.position.x, p.mesh.position.y, p.mesh.position.z) && !underRoof(player.pos.x, player.pos.y, player.pos.z) && player.pos.y - p.mesh.position.y > 1.5)) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
+    if (p.life > 0 && touching(q.x, groundAt(q.x, q.z) + 0.6, q.z)) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
     if (p.amount <= 0 || p.life <= 0) { scene.remove(p.mesh); pickups.splice(i, 1); }
   }
 }
