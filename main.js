@@ -4,7 +4,7 @@ import { settings, freshSettings, saveSettings, DIFFICULTY, QUALITY, PAD_NAMES, 
 import { input, initInput, pollInput, showTouch, rumble, clearInput, resetToggles, setPadListener, getPad, touchActive } from './input.js';
 import * as menu from './menu.js';
 import { createKnight } from './knight.js?v=1';
-import { buildCave, caveSolid, CAVE_DIM } from './cave.js?v=1';
+import { buildCave, caveShape, CAVE_DIM } from './cave.js?v=2';
 import { createNavGrid, placeShelves } from './nav.js?v=2';
 import { initMusic, setMusicMode, setMusicVolume, updateMusic, speak, stopSpeech } from './music.js';
 
@@ -134,10 +134,10 @@ function groundAt(x, z) { // 지형 + 집 바닥·계단
 }
 function indoorAt(x, z) { for (const H of HOUSES) { const i = houseCellOf(H, x, z); if (i >= 0 && (H.g.flags[i] & 2)) return H; } return null; }
 // 발 높이 feet 로 (x,z)에 설 수 없는지: 벽이거나 0.5m 넘는 턱 (점프하면 넘을 수 있음)
-const caveBlocked = (x, z, feet) => !!CAVE && !(SBX()?.fly && feet > CAVE.y + 6) && caveSolid(...toLocal(CAVE, x, z)); // 날아서 위로 지나가는 건 허용
 const HEAD = 1.8, LEDGE = 0.5; // 플레이어 키, 지붕·벽 위로 올라설 수 있는 턱
 function houseBlocked(x, z, feet) {
-  if (caveBlocked(x, z, feet)) return true;
+  const cv = CAVE && caveShape(...toLocal(CAVE, x, z));
+  if (cv && feet < CAVE.y + cv.top - LEDGE && (!cv.ceil || feet + HEAD > CAVE.y + cv.ceil + LEDGE)) return true;
   for (const H of HOUSES) {
     const i = houseCellOf(H, x, z); if (i < 0) continue; const g = H.g;
     if ((g.flags[i] & 5) && feet < H.y + g.top[i] / 100 - LEDGE) return true;
@@ -157,13 +157,67 @@ function pathBlocked(x0, z0, x1, z1, feet, test = bodyBlocked) { // 빠르게 �
 // 몸 둘레까지 보므로 지붕 끝에 걸친 채 벽 속으로 떨어지지 않음
 function resolveY(x, z, from, to) {
   let lo = groundAt(x, z), hi = Infinity;
+  if (CAVE) for (const [ox, oz] of BODY) {
+    const cv = caveShape(...toLocal(CAVE, x + ox, z + oz)); if (!cv) continue;
+    if (from >= CAVE.y + cv.top - LEDGE) lo = Math.max(lo, CAVE.y + cv.top); else if (cv.ceil) hi = Math.min(hi, CAVE.y + cv.ceil - HEAD);
+  }
+  let perch = null; // 밟고 선 바위
+  if (!SBX()?.fly) for (const t of propsNear(x, z, 0.4)) {
+    if (t.type === 'pines' || Math.hypot(x - t.x, z - t.z) >= t.r + 0.4) continue;
+    const top = propTop(t, x, z); if (from >= top - LEDGE && top > lo) { lo = top; perch = t; }
+  }
   for (const [ox, oz] of BODY) for (const H of HOUSES) {
     const i = houseCellOf(H, x + ox, z + oz); if (i < 0) continue; const g = H.g;
     if (!(g.flags[i] & 5) && g.ceil[i] <= 0) continue;
     const top = H.y + g.top[i] / 100;
     if (from >= top - LEDGE) lo = Math.max(lo, top); else if (!(g.flags[i] & 5)) hi = Math.min(hi, H.y + g.ceil[i] / 100 - HEAD);
   }
-  return { y: Math.max(lo, Math.min(to, hi)), lo, hit: to > hi };
+  return { y: Math.max(lo, Math.min(to, hi)), lo, hit: to > hi, perch };
+}
+// ── 나무·바위의 실제 높이: 그보다 위에 있으면 막히지 않음 ──
+const topGrid = {}, TOP_N = 40;
+function rockGrid(type) { // 저폴리 모델을 위에서 내려다본 높이 (모델 좌표)
+  if (topGrid[type]) return topGrid[type];
+  const geo = PROPS[type].lo.geometry, p = geo.attributes.position, ix = geo.index, b = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
+  const x0 = b.min.x, z0 = b.min.z, sx = (b.max.x - x0) / TOP_N, sz = (b.max.z - z0) / TOP_N, W = TOP_N + 1, h = new Float32Array(W * W).fill(b.min.y);
+  for (let k = 0; k < ix.count; k += 3) {
+    const [a, c, d] = [0, 1, 2].map(n => { const v = ix.getX(k + n); return [(p.getX(v) - x0) / sx, (p.getZ(v) - z0) / sz, p.getY(v)]; });
+    const den = (c[1] - d[1]) * (a[0] - d[0]) + (d[0] - c[0]) * (a[1] - d[1]); if (Math.abs(den) < 1e-9) continue;
+    for (let i = Math.ceil(Math.min(a[0], c[0], d[0])); i <= Math.max(a[0], c[0], d[0]); i++) for (let j = Math.ceil(Math.min(a[1], c[1], d[1])); j <= Math.max(a[1], c[1], d[1]); j++) {
+      const u = ((c[1] - d[1]) * (i - d[0]) + (d[0] - c[0]) * (j - d[1])) / den, v = ((d[1] - a[1]) * (i - d[0]) + (a[0] - d[0]) * (j - d[1])) / den;
+      if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+      const o = Math.min(W - 1, i) * W + Math.min(W - 1, j); h[o] = Math.max(h[o], u * a[2] + v * c[2] + (1 - u - v) * d[2]);
+    }
+  }
+  return topGrid[type] = { x0, z0, sx, sz, W, h };
+}
+function propTop(t, x, z) { // (x,z)에서 나무 꼭대기 / 바위 윗면의 높이
+  const P = PROPS[t.type], m = P.list[t.i].m.elements; if (!P.lo) return Infinity;
+  if (t.type === 'pines') return m[13] + m[5] * (P.lo.geometry.boundingBox || (P.lo.geometry.computeBoundingBox(), P.lo.geometry.boundingBox)).max.y;
+  const g = rockGrid(t.type), s2 = m[0] * m[0] + m[2] * m[2], dx = x - m[12], dz = z - m[14]; // 회전은 Y축뿐이라 역행렬이 간단함
+  const u = ((dx * m[0] + dz * m[2]) / s2 - g.x0) / g.sx, v = ((dx * m[8] + dz * m[10]) / s2 - g.z0) / g.sz;
+  const at = (i, j) => i < 0 || j < 0 || i >= g.W || j >= g.W ? g.h[0] : g.h[i * g.W + j], i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+  return m[13] + m[5] * ((at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b);
+}
+// 플레이어와 나무·바위: 땅에서는 둘레에서 막히고, 뛰어서 윗면보다 높으면 넘거나 올라섬
+function collideProps(x0, z0, dt, wasGround) {
+  const p = player.pos, v = player.vel;
+  for (const t of propsNear(p.x, p.z, 0.4)) {
+    let dx = p.x - t.x, dz = p.z - t.z, d = Math.hypot(dx, dz); const min = t.r + 0.4; if (d >= min) continue;
+    if (d < 0.001) { dx = 0.001; dz = 0; d = 0.001; }
+    const top = propTop(t, p.x, p.z), was = Math.hypot(x0 - t.x, z0 - t.z) < min - 1e-6;
+    if (t.type === 'pines') {
+      if (p.y >= top) continue;
+      const out = was ? Math.min(min, d + 8 * dt) : min; // 나무 위로 떨어지면 옆으로 미끄러져 내려옴
+      p.x = t.x + dx / d * out; p.z = t.z + dz / d * out; continue;
+    }
+    const top0 = was ? propTop(t, x0, z0) : Infinity, on = was && p.y >= top0 - LEDGE; // 이미 바위 위
+    const step = on && wasGround ? 1.4 * Math.hypot(p.x - x0, p.z - z0) + 0.05 : 0.3;
+    if ((on || !wasGround) && p.y >= top - step) continue;
+    if (on) { // 바위 위의 가파른 턱: 축별로 미끄러짐
+      if (p.y >= propTop(t, p.x, z0) - step) { p.z = z0; v.z = 0; } else if (p.y >= propTop(t, x0, p.z) - step) { p.x = x0; v.x = 0; } else { p.x = x0; p.z = z0; v.x = v.z = 0; }
+    } else { p.x = t.x + dx / d * min; p.z = t.z + dz / d * min; }
+  }
 }
 // 수평 이동: 집 벽·지붕에 막히면 축별로 미끄러짐
 function slideWalls(x0, z0, feet) {
@@ -262,6 +316,7 @@ function dirFree(e, dx, dz, L) { // 이 방향으로 L 만큼 나무·바위·�
 // 가려는 방향이 막히면 한쪽을 골라 계속 그쪽으로 돌아감 (좌우로 왔다 갔다 하지 않게)
 function avoidProps(e, st, dist, dt) {
   const m = e.mesh.position; e.props = propsNear(m.x, m.z, AVOID + 2);
+  if (G.perch && e !== G.ally) e.props = e.props.filter(t => t !== G.perch); // 플레이어가 올라선 바위는 귀신도 타고 오름
   if (st.hold || (!e.props.length && !CAVE)) { e.side = 0; return st; }
   const L = Math.min(AVOID, dist);
   if (dirFree(e, st.x, st.z, L)) { e.sideT -= dt; if (e.sideT <= 0) e.side = 0; return st; }
@@ -284,9 +339,15 @@ function pushOut(e, x, z) { // 나무·바위 안으로 들어간 만큼 밀어�
   const pr = propRadius(e.R);
   for (const t of e.props) {
     const dx = x - t.x, dz = z - t.z, d = Math.hypot(dx, dz), min = t.r + pr;
-    if (d < min) { if (d > 0.001) { x = t.x + dx / d * min; z = t.z + dz / d * min; } else x = t.x + min; }
+    if (d < min) { const o = Math.min(min, d + 0.15); if (d > 0.001) { x = t.x + dx / d * o; z = t.z + dz / d * o; } else x = t.x + o; } // 바위를 타고 오르던 중이면 조금씩 내려옴
   }
   return [x, z];
+}
+// 귀신이 떠 있을 바닥: 바위를 타고 오르는 중이면 바위 윗면 (갑자기 튀지 않게 부드럽게)
+function enemyGround(e, dt) {
+  const m = e.mesh.position; let y = groundAt(m.x, m.z);
+  for (const t of G.perch ? [G.perch, ...(e.props || [])] : e.props || []) if (t.type !== 'pines' && Math.hypot(m.x - t.x, m.z - t.z) < t.r) y = Math.max(y, propTop(t, m.x, m.z));
+  return e.gy = e.gy === undefined || Math.abs(y - e.gy) < 0.4 ? y : e.gy + (y - e.gy) * Math.min(1, dt * 12);
 }
 // 벽을 넘지 않게 이동: 0.1m씩 나눠 움직이고, 막히면 벽을 따라 미끄러짐
 function moveEnemy(e, sx, sz) {
@@ -799,7 +860,7 @@ function resetMedkits() { // 기본 자리부터 채우고, 배수가 1보다 �
   order.forEach(([k], i) => { k.taken = i >= n; k.mesh.visible = !k.taken; });
 }
 function updateHouses(dt) {
-  const ind = underRoof(player.pos.x, player.pos.y, player.pos.z), cave = CAVE && Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z) < 40; G.indoor = !!ind;
+  const ind = underRoof(player.pos.x, player.pos.y, player.pos.z), cave = CAVE && Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z) < 40 && player.pos.y < CAVE.y + 12; G.indoor = !!ind;
   houseLight.intensity += ((ind || cave ? 14 : 0) - houseLight.intensity) * Math.min(1, dt * 4);
   if (cave) houseLight.position.set(CAVE.lx, CAVE.y + 2.4, CAVE.lz); // 동굴 안 불빛
   else houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
@@ -1110,8 +1171,10 @@ function dropPickup(pos, type, amount) {
   if (amount <= 0) return;
   const mesh = type === 'shell' ? new THREE.Mesh(shellGeo, shellMat) : new THREE.Mesh(magGeo, magMat);
   mesh.scale.setScalar(type === 'shell' ? 0.4 : 0.32); mesh.rotation.z = 0.25;
-  mesh.position.set(pos.x, groundAt(pos.x, pos.z) + 0.6, pos.z);
-  scene.add(mesh); pickups.push({ mesh, type, amount, life: 40 });
+  let y = groundAt(pos.x, pos.z); // 바위 위에서 죽은 귀신의 탄약은 바위 위에
+  for (const t of propsNear(pos.x, pos.z, 0)) if (t.type !== 'pines' && Math.hypot(pos.x - t.x, pos.z - t.z) < t.r) { const h = propTop(t, pos.x, pos.z); if (h <= pos.y + 0.5) y = Math.max(y, h); }
+  mesh.position.set(pos.x, y + 0.6, pos.z);
+  scene.add(mesh); pickups.push({ mesh, type, amount, y, life: 40 });
 }
 
 function startReload() {
@@ -1367,25 +1430,19 @@ function updatePlayer(dt) {
   const px0 = player.pos.x, pz0 = player.pos.z;
   // 천장에 닿으면 멈춤. 남은 상승 속도는 평소 점프만큼만 남겨 실내에서도 파동을 피할 체공 시간이 나옴
   const up = resolveY(px0, pz0, player.pos.y, player.pos.y + player.vel.y * dt);
+  const wasGround = player.onGround;
   if (up.hit) player.vel.y = Math.min(player.vel.y, CFG.jumpV);
   player.pos.y = up.y; player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
 
   // 나무·바위 충돌
-  const gx = Math.floor(player.pos.x / 8), gz = Math.floor(player.pos.z / 8);
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-    const list = treeGrid.get(`${gx + i},${gz + j}`); if (!list) continue;
-    for (const t of list) {
-      if (!isColliderActive(t)) continue;
-      const dx = player.pos.x - t.x, dz = player.pos.z - t.z, d = Math.hypot(dx, dz), min = t.r + 0.4;
-      if (d < min && d > 0.001) { player.pos.x = t.x + dx / d * min; player.pos.z = t.z + dz / d * min; }
-    }
-  }
+  collideProps(px0, pz0, dt, wasGround);
   // 경계
   const r = Math.hypot(player.pos.x, player.pos.z);
   if (r > CFG.arenaR) { player.pos.x *= CFG.arenaR / r; player.pos.z *= CFG.arenaR / r; }
   slideWalls(px0, pz0, player.pos.y);
 
   const land = resolveY(player.pos.x, player.pos.z, player.pos.y, player.pos.y), gh = land.lo;
+  if (land.perch || player.onGround) G.perch = land.perch;
   player.pos.y = land.y;
   if (player.pos.y <= gh) { player.pos.y = gh; player.vel.y = 0; player.onGround = true; }
   else if (player.pos.y - gh > 0.3) player.onGround = false;
@@ -1472,6 +1529,7 @@ function meleeHit() {
     if (d > KATANA.range + e.scale * KATANA.rangeScale) continue;
     const ang = Math.acos(Math.max(-1, Math.min(1, (dx * _mf.x + dz * _mf.z) / (d || 1))));
     if (ang > KATANA.arc) continue;
+    if (Math.abs(_mt.y - camera.position.y) > KATANA.range + e.scale * 0.5) continue; // 위아래로 멀면 못 벰
     if (wallBetween(e)) continue; // 벽 너머는 못 벰
     inArc.push(e);
     const score = ang * 3 + d * 0.2;
@@ -1562,7 +1620,7 @@ function updateEnemies(dt) {
       for (let k = 0; k < 8; k++) {
         const x = m.position.x + dx / dist * jump + (Math.random() - .5) * 6, z = m.position.z + dz / dist * jump + (Math.random() - .5) * 6;
         if (!spotFree(x, z, e.R)) continue; // 벽 속·집 안으로는 순간이동 안 함
-        m.position.x = x; m.position.z = z;
+        m.position.x = x; m.position.z = z; e.gy = undefined;
         e.fadeIn = 0; e.blinkCd = 4 + Math.random() * 6; sfx.whisper(m.position); break;
       }
     }
@@ -1602,7 +1660,7 @@ function updateEnemies(dt) {
     moveEnemy(e, (vx - vz * wob) * sp * dt, (vz + vx * wob) * sp * dt);
     const hover = Math.sin(G.time * 3 + e.phase) * 0.12 + 0.15;
     const cp = e.cast > 0 ? 1 - e.cast / SHOCK.windup : 0; // 천천히 떠올랐다가 마지막 15%에 내리침
-    m.position.y = groundAt(m.position.x, m.position.z) + hover + (cp < 0.85 ? smooth(0, 0.85, cp) : 1 - (cp - 0.85) / 0.15) * e.scale * 0.45;
+    m.position.y = enemyGround(e, dt) + hover + (cp < 0.85 ? smooth(0, 0.85, cp) : 1 - (cp - 0.85) / 0.15) * e.scale * 0.45;
     if (m.userData.eye) m.userData.eye.scale.setScalar(0.22 + cp * 0.4);
     // 플레이어를 향해 회전 (모델 정면 +Z). 벽을 돌아가는 중이면 가는 쪽을 봄 (얼굴이 벽을 뚫고 나오지 않게)
     const targetYaw = st.direct || st.hold || (dist < reach && !walled) ? Math.atan2(dx, dz) : Math.atan2(st.x, st.z);
@@ -1862,11 +1920,11 @@ function updateShocks(dt) {
 function updatePickups(dt) {
   for (let i = pickups.length - 1; i >= 0; i--) {
     const p = pickups[i]; p.life -= dt;
-    p.mesh.rotation.y += dt * 2; p.mesh.position.y = groundAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
+    p.mesh.rotation.y += dt * 2; p.mesh.position.y = p.y + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
     p.mesh.visible = p.life > 6 || Math.sin(G.time * 20) > 0;
     const q = p.mesh.position;
     // 예비 탄약이 최대면 줍지 않고, 일부만 담으면 나머지는 바닥에 남겨둠
-    if (p.life > 0 && touching(q.x, groundAt(q.x, q.z) + 0.6, q.z)) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
+    if (p.life > 0 && touching(q.x, p.y + 0.6, q.z)) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
     if (p.amount <= 0 || p.life <= 0) { scene.remove(p.mesh); pickups.splice(i, 1); }
   }
 }
@@ -2073,4 +2131,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { propTop, treeGrid, placeCave, startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
