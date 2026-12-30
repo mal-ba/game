@@ -1189,7 +1189,7 @@ function updatePlayer(dt) {
 
 // ── 카타나 ──
 // range: 귀신 몸 중심까지 거리 = range + 귀신크기*rangeScale (귀신 공격 거리 약 1.8m보다 확실히 김)
-const SWITCH_T = 0.35, KATANA = { dmg: 50, range: 3.0, rangeScale: 0.5, arc: 0.9, dur: 0.42, slowDur: 0.7, sta: 10 };
+const SWITCH_T = 0.35, KATANA = { dmg: 50, multi: 0.8, /* 두 마리 이상 벨 때 한 마리당 대미지 배율 */ range: 3.0, rangeScale: 0.5, arc: 0.9, dur: 0.42, slowDur: 0.7, sta: 10 };
 const KEY = [ // [진행도, rotX, rotZ, posX] 베기 키프레임
   [0, -0.35, 0.25, 0], [0.22, 0.35, -0.95, 0.06], [0.5, -1.35, 1.45, -0.22], [0.62, -1.4, 1.55, -0.24], [1, -0.35, 0.25, 0],
 ];
@@ -1228,9 +1228,10 @@ function meleeHit() {
     if (score < bestScore) { bestScore = score; best = e; }
   }
   if (!best) return;
-  for (const e of D().cleave ? inArc : [best]) {
+  const targets = D().cleave ? inArc : [best], dmg = pstat().kat * (targets.length > 1 ? KATANA.multi : 1);
+  for (const e of targets) {
     hitCenter(e, e.hb[1], _mt);
-    e.hp -= pstat().kat; e.flash = 0.12;
+    e.hp -= dmg; e.flash = 0.12;
     if (!e.boss) { e.stun = 0.45; e.backoff = 5; } else { e.stun = 0.15; e.backoff = 1; } // 베이면 뒤로 밀려남
     burst(_mt, 0x881111, 10, 5);
     if (e.hp <= 0) killEnemy(e, false);
