@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { settings, freshSettings, saveSettings, DIFFICULTY, QUALITY } from './settings.js';
+import { settings, freshSettings, saveSettings, DIFFICULTY, QUALITY, PAD_NAMES, keyName } from './settings.js';
 import { input, initInput, pollInput, showTouch, rumble, clearInput, resetToggles, setPadListener, getPad, touchActive } from './input.js';
 import * as menu from './menu.js';
+import { createKnight } from './knight.js?v=1';
+import { buildCave, caveSolid, CAVE_DIM } from './cave.js?v=1';
 import { createNavGrid, placeShelves } from './nav.js?v=2';
 import { initMusic, setMusicMode, setMusicVolume, updateMusic, speak, stopSpeech } from './music.js';
 
@@ -34,6 +36,12 @@ const GUNS = {
 };
 const WEAPONS = ['gun', 'katana', 'shotgun'], WEAPON_NAME = { gun: 'AK-47', katana: '카타나', shotgun: '샷건' }; // 순서 = 숫자키 1·2·3
 const SHELF = { count: { villa: 3, apt: 4 }, height: 1.9, chance: 0.4, shells: [2, 4] }; // 집 선반: 웨이브마다 선반 하나당 chance 확률로 샷건 탄약
+// 동료 기사: wave 웨이브를 깨면 무작위 집 안에 나타남. 체력 무한(귀신은 플레이어만 노림), 탄약 무한
+// range: 이 거리 안의 귀신을 공격, cd: 공격 간격, dmg: 한 번 대미지 (샷건은 거리에 따라 줄어듦)
+const ALLY = {
+  wave: 6, walk: 3, run: 8.5, sprint: 12,
+  gun: { range: 45, cd: 0.22, dmg: 17, acc: 0.8 }, shotgun: { range: 18, cd: 1.05, dmg: 85, acc: 1 }, katana: { range: 16, cd: 0.95, dmg: 50 },
+};
 // 보스 스킬 '파동': 떠올랐다가(windup초) 땅을 내리치면 고리 모양 파동이 퍼짐. 고리가 지나는 순간 발이 clear(m)보다 높으면 피함
 // cd: 다음 사용까지 최소~최대 초, dmg: 보스 공격력 대비, gap: 보스가 여럿이어도 이 간격(초)보다 자주 안 나옴
 const SHOCK = { windup: 1.1, cd: [6, 10], gap: 2.5, speed: 14, range: { mid: 32, final: 42 }, dmg: 0.7, clear: 0.25 };
@@ -99,8 +107,10 @@ const HOUSES = (() => {
   });
   return out;
 })();
+let CAVE = null; // 엔딩 동굴 { x, z, y, c, s, px, pz(땅을 고른 원의 중심), mesh, cat, hidden, verts }
 function heightAt(x, z) {
   let h = heightRaw(x, z);
+  if (CAVE) { const d = Math.hypot(x - CAVE.px, z - CAVE.pz), r = CAVE_DIM.pad; if (d < r + 14) h += (CAVE.y - h) * (1 - smooth(r, r + 14, d)); }
   for (const H of HOUSES) {
     const d = Math.hypot(x - H.x, z - H.z);
     if (d < H.r + 14) h += (H.y - h) * (1 - smooth(H.r + 1.5, H.r + 14, d));
@@ -122,7 +132,9 @@ function groundAt(x, z) { // 지형 + 집 바닥·계단
 }
 function indoorAt(x, z) { for (const H of HOUSES) { const i = houseCellOf(H, x, z); if (i >= 0 && (H.g.flags[i] & 2)) return H; } return null; }
 // 발 높이 feet 로 (x,z)에 설 수 없는지: 벽이거나 0.5m 넘는 턱 (점프하면 넘을 수 있음)
+const caveBlocked = (x, z) => !!CAVE && caveSolid(...toLocal(CAVE, x, z));
 function houseBlocked(x, z, feet) {
+  if (caveBlocked(x, z)) return true;
   for (const H of HOUSES) {
     const i = houseCellOf(H, x, z); if (i < 0) continue; const g = H.g;
     if ((g.flags[i] & 5) && feet < H.y + g.top[i] / 100 - 0.15) return true;
@@ -215,13 +227,14 @@ function dirFree(e, dx, dz, L) { // 이 방향으로 L 만큼 나무·바위·�
     const k = Math.min(a, L), rr = t.r + pr - 0.04;
     if ((ox - dx * k) ** 2 + (oz - dz * k) ** 2 < rr * rr) return false;
   }
+  if (CAVE) for (let k = 0.4; k <= Math.min(2, L); k += 0.4) if (bodyBlocked(m.x + dx * k, m.z + dz * k, m.y)) return false;
   const H = navHouse(m.x, m.z); if (!H) return true;
   return H.nav.lineFree(H.nav.mask(e.R), ...toLocal(H, m.x, m.z), ...toLocal(H, m.x + dx * Math.min(1, L), m.z + dz * Math.min(1, L)));
 }
 // 가려는 방향이 막히면 한쪽을 골라 계속 그쪽으로 돌아감 (좌우로 왔다 갔다 하지 않게)
 function avoidProps(e, st, dist, dt) {
   const m = e.mesh.position; e.props = propsNear(m.x, m.z, AVOID + 2);
-  if (st.hold || !e.props.length) { e.side = 0; return st; }
+  if (st.hold || (!e.props.length && !CAVE)) { e.side = 0; return st; }
   const L = Math.min(AVOID, dist);
   if (dirFree(e, st.x, st.z, L)) { e.sideT -= dt; if (e.sideT <= 0) e.side = 0; return st; }
   const turn = (s) => {
@@ -253,7 +266,11 @@ function moveEnemy(e, sx, sz) {
   for (let k = 0; k < n; k++) {
     const [ox, oz] = pushOut(e, m.x + sx, m.z + sz), mx = ox - m.x, mz = oz - m.z;
     const H = navHouse(m.x, m.z) || navHouse(m.x + mx, m.z + mz);
-    if (!H) { m.x += mx; m.z += mz; continue; }
+    if (!H) {
+      const hit = (x, z) => CAVE && bodyBlocked(x, z, m.y);
+      if (!hit(m.x + mx, m.z + mz)) { m.x += mx; m.z += mz; } else if (!hit(m.x + mx, m.z)) m.x += mx; else if (!hit(m.x, m.z + mz)) m.z += mz;
+      continue;
+    }
     const mask = H.nav.mask(e.R); let [x, z] = toLocal(H, m.x, m.z);
     if (!H.nav.free(mask, x, z)) { // 어쩌다 벽에 겹쳤으면 가장 가까운 빈 칸으로 빼냄
       const c = H.nav.nearestFree(mask, H.nav.cellAt(x, z)); if (c >= 0) {
@@ -318,6 +335,7 @@ scene.add(moon);
 }
 
 // 지형
+let terrain;
 {
   const SIZE = 1100, SEG = 300;
   const g = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
@@ -336,7 +354,7 @@ scene.add(moon);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
-  scene.add(new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })));
+  terrain = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true })); scene.add(terrain);
 }
 
 // ── 지형 소품: 나무 군락(pines), 산 바위(sentinels), 바닥 바위(mossy) + 충돌 그리드 ──
@@ -392,7 +410,7 @@ const PROPS = {
     put('sentinels', x, h - 0.15 * sc, z, sc, 0.8 + Math.random() * 0.6, r < CFG.arenaR + 30 ? 0.42 * sc : 0); n++;
   }
 }
-const isColliderActive = c => c.i < PROPS[c.type].active;
+const isColliderActive = c => c.i < PROPS[c.type].active && !PROPS[c.type].list[c.i].off; // off: 동굴 자리라 치운 것
 
 // 모델이 형상만 있어서 정점 색을 직접 칠함
 function colorize(geo, fn) {
@@ -441,7 +459,7 @@ function updateProps(force) {
     if (!P.hi) continue;
     let h = 0, l = 0; const n2 = P.near * P.near;
     for (let i = 0; i < P.active; i++) {
-      const it = P.list[i], dx = it.x - cx, dz = it.z - cz, d2 = dx * dx + dz * dz, rr = it.sc * 1.2;
+      const it = P.list[i]; if (it.off) continue; const dx = it.x - cx, dz = it.z - cz, d2 = dx * dx + dz * dz, rr = it.sc * 1.2;
       if (d2 > far2 + 2 * far * rr + rr * rr) continue;
       if (d2 < n2) P.hi.setMatrixAt(h++, it.m); else P.lo.setMatrixAt(l++, it.m);
     }
@@ -465,21 +483,21 @@ if (AC) { master.gain.value = settings.volume; master.connect(AC.destination); }
 const noiseBuf = AC ? (() => { const b = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; })() : null;
 function env(node, t, a, peak, dec) { node.gain.setValueAtTime(0.0001, t); node.gain.exponentialRampToValueAtTime(peak, t + a); node.gain.exponentialRampToValueAtTime(0.0001, t + a + dec); }
 function spatial(pos) {
-  if (!pos) return master;
+  if (!pos) return master; // 위치가 없으면 플레이어 자신의 소리
   const p = AC.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 4; p.rolloffFactor = 1.2;
   p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; p.connect(master); return p;
 }
 const sfx = {
-  blast() { // 샷건
-    if (!AC) return; const t = AC.currentTime;
+  blast(pos) { // 샷건
+    if (!AC) return; const t = AC.currentTime, master = spatial(pos);
     const n = AC.createBufferSource(); n.buffer = noiseBuf; n.playbackRate.value = 0.6 + Math.random() * .1;
     const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(3800, t); f.frequency.exponentialRampToValueAtTime(180, t + .4);
     const g = AC.createGain(); env(g, t, .002, 1.3, .45); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .6);
     const o = AC.createOscillator(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(28, t + .25);
     const g2 = AC.createGain(); env(g2, t, .002, 1.1, .28); o.connect(g2).connect(master); o.start(t); o.stop(t + .35);
   },
-  shot() {
-    if (!AC) return; const t = AC.currentTime;
+  shot(pos) {
+    if (!AC) return; const t = AC.currentTime, master = spatial(pos);
     const n = AC.createBufferSource(); n.buffer = noiseBuf; n.playbackRate.value = 0.8 + Math.random() * .2;
     const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(5000, t); f.frequency.exponentialRampToValueAtTime(400, t + .18);
     const g = AC.createGain(); env(g, t, .002, .9, .22); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .3);
@@ -534,6 +552,17 @@ const sfx = {
     const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8; f.frequency.setValueAtTime(1600, t); f.frequency.exponentialRampToValueAtTime(350, t + .55);
     const g = AC.createGain(); env(g, t, .03, .5, .55); n.connect(f).connect(g).connect(master); n.start(t, Math.random()); n.stop(t + .65);
   },
+  meow(pos, vol = 0.8) { // 야옹
+    if (!AC) return; const t = AC.currentTime, out = spatial(pos), g = AC.createGain(), f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.6;
+    f.frequency.setValueAtTime(900, t); f.frequency.linearRampToValueAtTime(2300, t + .22); f.frequency.linearRampToValueAtTime(800, t + .75);
+    for (const [type, k] of [['sawtooth', 1], ['triangle', 2]]) { const o = AC.createOscillator(); o.type = type; o.frequency.setValueAtTime(430 * k, t); o.frequency.linearRampToValueAtTime(680 * k, t + .2); o.frequency.exponentialRampToValueAtTime(380 * k, t + .8); o.connect(f); o.start(t); o.stop(t + .9); }
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .1); g.gain.setValueAtTime(vol, t + .35); g.gain.exponentialRampToValueAtTime(0.0001, t + .85); f.connect(g).connect(out);
+  },
+  whoosh(pos) { // 기사의 칼 휘두름
+    if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
+    const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(2600, t + .22);
+    const g = AC.createGain(); env(g, t, .04, .6, .25); n.connect(f).connect(g).connect(spatial(pos)); n.start(t, Math.random()); n.stop(t + .35);
+  },
   slash() {
     if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
     const f = AC.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1500; const g = AC.createGain(); env(g, t, .002, .6, .12);
@@ -559,7 +588,7 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 20 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 22 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 let matronGeo = null, matronGeoHi = null, matronGeoLow = null, eyeTex = null;
@@ -570,6 +599,7 @@ const katanaRoot = new THREE.Group(); camera.add(katanaRoot);
 const katanaSwing = new THREE.Group(); katanaRoot.add(katanaSwing);
 katanaRoot.visible = false;
 const muzzle = new THREE.Object3D(), muzzleSg = new THREE.Object3D();
+let catGeo = null, knight = null; // createKnight 결과 (한 명뿐이라 모델을 다시 씀)
 let akModel, sgModel, shelfGeo, shellGeo = null;
 let flash, flashLight;
 
@@ -598,7 +628,7 @@ function makeIcon(geo, id, tilt) {
   r.dispose(); r.forceContextLoss?.();
 }
 async function loadAssets() {
-  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells'];
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat'];
   const [loaded, houseGrids] = await Promise.all([Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`))),
     Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=1`).then(r => r.json())))]);
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
@@ -611,6 +641,7 @@ async function loadAssets() {
   const kat = new THREE.Mesh(kg, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.28, fog: false }));
   const KS = 0.62; kat.scale.setScalar(KS); kat.rotation.z = -Math.PI / 2; kat.position.y = 0.65 * KS;
   katanaSwing.add(kat);
+  setTimeout(() => { knight = createKnight(loaded[names.indexOf('knight')], { gun: akModel, shotgun: sgModel, katana: kat }); }); // 총 모델이 준비된 뒤
   // HUD 무기 슬롯 아이콘: 실제 모델을 실루엣으로 렌더링 (AK는 총구 -X, 카타나는 칼끝 -X → 둘 다 왼쪽을 향함)
   makeIcon(G2.ak47, 'icon-gun', 0); makeIcon(kg, 'icon-katana', 0.18); makeIcon(G2.shotgun, 'icon-shotgun', 0);
   magGeo = G2.magazine; magGeo.computeVertexNormals(); magGeo.center();
@@ -636,7 +667,7 @@ async function loadAssets() {
   gun.scale.setScalar(0.3);
   gunKick.add(gun); akModel = gun;
   // 샷건: 총구 -X, 길이 1. 가늠쇠 윗면(y=0.288)을 조준할 때 눈높이(0.088)에 거의 맞춤
-  G2.shotgun.computeVertexNormals(); G2.shells.computeVertexNormals(); shellGeo = G2.shells; shelfGeo = G2.shelf;
+  G2.shotgun.computeVertexNormals(); G2.shells.computeVertexNormals(); G2.cat.computeVertexNormals(); catGeo = G2.cat; shellGeo = G2.shells; shelfGeo = G2.shelf;
   sgModel = new THREE.Mesh(G2.shotgun, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.45, roughness: 0.5, fog: false }));
   sgModel.rotation.y = -Math.PI / 2; sgModel.scale.setScalar(0.66); sgModel.position.set(0, 0.07 - 0.288 * 0.66, -0.2); sgModel.visible = false; gunKick.add(sgModel);
   muzzleSg.position.set(-0.52, 0.22, 0); muzzleSg.scale.setScalar(0.6); sgModel.add(muzzleSg);
@@ -719,9 +750,10 @@ function gainAmmo(gun, n) {
 }
 function resetMedkits() { for (const k of medkits) { k.taken = false; k.mesh.visible = true; } }
 function updateHouses(dt) {
-  const ind = indoorAt(player.pos.x, player.pos.z); G.indoor = !!ind;
-  houseLight.intensity += ((ind ? 14 : 0) - houseLight.intensity) * Math.min(1, dt * 4);
-  houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
+  const ind = indoorAt(player.pos.x, player.pos.z), cave = CAVE && Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z) < 40; G.indoor = !!ind;
+  houseLight.intensity += ((ind || cave ? 14 : 0) - houseLight.intensity) * Math.min(1, dt * 4);
+  if (cave) houseLight.position.set(CAVE.lx, CAVE.y + 2.4, CAVE.lz); // 동굴 안 불빛
+  else houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
   if (windGain) windGain.gain.value += ((ind ? 0.025 : 0.08) - windGain.gain.value) * Math.min(1, dt * 3); // 집 안은 바람 소리 작게
   for (const s of shelves) if (s.n > 0 && Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 1.5 && Math.abs(s.y - player.pos.y) < 1.5 && !wallBetween(s)) {
     s.n -= gainAmmo('shotgun', s.n); s.mesh.visible = s.n > 0; // 다 못 담으면 남겨 둠
@@ -787,19 +819,19 @@ function bossCfg(kind) {
 function clearWorld() {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
-  clearShocks();
+  clearShocks(); removeAlly(); removeCave();
 }
 function newGame(sandbox = false) {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
-  clearShocks();
+  clearShocks(); removeAlly(); removeCave();
   G = {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
     ammo: Object.fromEntries(Object.entries(GUNS).map(([k, g]) => [k, { mag: g.mag, res: Math.min(g.max, Math.round(g.start * DIFFICULTY[settings.difficulty].ammo)) }])), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
-    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0, slide: 0, slideCd: 0, slideX: 0, slideZ: 0, slideAmt: 0,
+    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0, ally: null, talk: null, slide: 0, slideCd: 0, slideX: 0, slideZ: 0, slideAmt: 0,
   };
   G.hp = pstat().hp; G.sta = pstat().sta;
   if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
@@ -925,34 +957,49 @@ function shoot() {
   const rd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   rd.x += (Math.random() - .5) * spread; rd.y += (Math.random() - .5) * spread; rd.z += (Math.random() - .5) * spread; rd.normalize();
 
-  let best = CFG.range, bestE = null, bestHead = false;
-  const th = terrainHit(ro, rd, CFG.range); if (th > 0) best = th;
-  const hh = houseHit(ro, rd, best); if (hh > 0 && hh < best) best = hh;
-  for (const e of enemies) {
-    if (e.dying) continue;
-    for (const hb of e.hb) {
-      const t = raySphere(ro, rd, hitCenter(e, hb, _c), hb.r * e.scale);
-      if (t > 0 && t < best) { best = t; bestE = e; bestHead = hb.head; }
-    }
-  }
-  const end = ro.clone().addScaledVector(rd, best);
+  const h = traceShot(ro, rd, CFG.range), end = ro.clone().addScaledVector(rd, h.d);
   addTracer(muzzle.getWorldPosition(new THREE.Vector3()), end);
-  if (bestE) {
+  if (h.e) {
     G.hits++;
-    const d = pstat().gun * (bestHead ? CFG.headMul : 1) * (best > 120 ? 0.7 : 1);
-    bestE.hp -= d; bestE.flash = 0.08;
-    burst(end, bestHead ? 0xff2222 : 0x881111, bestHead ? 10 : 6);
-    hitMarker(bestHead); sfx.hit(bestHead);
-    if (bestE.hp <= 0) killEnemy(bestE, bestHead);
-  } else if (hh > 0 && hh <= best) burst(end, 0xb8ad98, 5, 3);
-  else if (th > 0) burst(end, 0x6b5a40, 5, 3);
+    h.e.hp -= pstat().gun * (h.head ? CFG.headMul : 1) * (h.d > 120 ? 0.7 : 1); h.e.flash = 0.08;
+    burst(end, h.head ? 0xff2222 : 0x881111, h.head ? 10 : 6);
+    hitMarker(h.head); sfx.hit(h.head);
+    if (h.e.hp <= 0) killEnemy(h.e, h.head);
+  } else if (h.surf) burst(end, SURF[h.surf], 5, 3);
 }
 
-// 광선이 처음 맞는 것: 지형 · 집 벽 · 귀신
+const SURF = { ground: 0x6b5a40, wall: 0xb8ad98, rock: 0x8d8f8a };
+// 총알이 바위(바닥 바위·산 바위)에 막히는지: 근처 바위만 골라 저폴리 모델의 앞면 삼각형과 검사
+const _ray = new THREE.Ray(), _ta = new THREE.Vector3(), _tb = new THREE.Vector3(), _tc = new THREE.Vector3(), _tp = new THREE.Vector3();
+function rockHit(ro, rd, maxD) {
+  let best = maxD, found = false;
+  for (const type of ['mossy', 'sentinels']) {
+    const P = PROPS[type]; if (!P.lo) continue;
+    const geo = P.lo.geometry, pos = geo.attributes.position, ix = geo.index;
+    if (!geo.boundingSphere) geo.computeBoundingSphere();
+    for (let i = 0; i < P.active; i++) {
+      const it = P.list[i]; if (it.off) continue; const dx = it.x - ro.x, dz = it.z - ro.z, reach = it.sc * 2;
+      if (dx * dx + dz * dz > (best + reach) ** 2) continue;
+      if (!it.inv) { it.inv = it.m.clone().invert(); it.sph = geo.boundingSphere.clone().applyMatrix4(it.m); }
+      const s = raySphere(ro, rd, it.sph.center, it.sph.radius), inside = ro.distanceToSquared(it.sph.center) < it.sph.radius ** 2;
+      if (!inside && (s < 0 || s > best)) continue;
+      _ray.origin.copy(ro).applyMatrix4(it.inv); _ray.direction.copy(rd).transformDirection(it.inv);
+      for (let k = 0; k < ix.count; k += 3) {
+        _ta.fromBufferAttribute(pos, ix.getX(k)); _tb.fromBufferAttribute(pos, ix.getX(k + 1)); _tc.fromBufferAttribute(pos, ix.getX(k + 2));
+        if (!_ray.intersectTriangle(_ta, _tb, _tc, true, _tp)) continue;
+        const d = _tp.applyMatrix4(it.m).distanceTo(ro); if (d > 0.2 && d < best) { best = d; found = true; }
+      }
+    }
+  }
+  return found ? best : -1;
+}
+
+// 광선이 처음 맞는 것: 지형 · 집 벽 · 바위 · 귀신
 function traceShot(ro, rd, range) {
   let d = range, e = null, head = false, surf = null;
   const th = terrainHit(ro, rd, d); if (th > 0) { d = th; surf = 'ground'; }
   const hh = houseHit(ro, rd, d); if (hh > 0 && hh < d) { d = hh; surf = 'wall'; }
+  const rk = rockHit(ro, rd, d); if (rk > 0) { d = rk; surf = 'rock'; }
   for (const o of enemies) {
     if (o.dying) continue;
     for (const hb of o.hb) { const t = raySphere(ro, rd, hitCenter(o, hb, _c), hb.r * o.scale); if (t > 0 && t < d) { d = t; e = o; head = hb.head; } }
@@ -973,7 +1020,7 @@ function blastPellets() {
       h.e.hp -= dmg * (h.head ? CFG.headMul : 1) * (1 - (1 - m) * Math.min(1, Math.max(0, (h.d - n) / (f - n)))); h.e.flash = 0.08;
       any = true; anyHead ||= h.head; burst(end, h.head ? 0xff2222 : 0x881111, 3);
       if (h.e.hp <= 0) killEnemy(h.e, h.head); // 죽으면 남은 산탄은 뒤로 지나감
-    } else if (h.surf) burst(end, h.surf === 'wall' ? 0xb8ad98 : 0x6b5a40, 2, 3);
+    } else if (h.surf) burst(end, SURF[h.surf], 2, 3);
   }
   if (any) { G.hits++; hitMarker(anyHead); sfx.hit(anyHead); }
 }
@@ -1023,13 +1070,13 @@ function hurt(dmg) {
 function endGame(win) {
   G.over = true; G.state = 'over';
   document.exitPointerLock?.();
-  ui.hud.classList.add('hidden'); showTouch(false);
+  ui.hud.classList.add('hidden'); showTouch(false); showDialog(false);
   menu.show('over', { replace: true });
-  $('overtitle').textContent = win ? '생존 성공' : '사망';
-  speak(win ? '생존 성공. 해가 뜬다' : '사망'); setMusicMode('menu');
+  $('overtitle').textContent = win ? '고양이를 찾았다' : '사망';
+  speak(win ? '고양이를 찾았다. 이제 집으로 돌아가자' : '사망'); setMusicMode('menu');
   $('overtitle').style.color = win ? '#4e6' : '#c11';
   const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
-  $('overstats').innerHTML = `${G.sandbox ? '<small>샌드박스</small><br>' : ''}도달 웨이브 <b>${G.wave} / ${totalWaves()}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
+  $('overstats').innerHTML = `${G.sandbox ? '<small>샌드박스</small><br>' : ''}${win ? '품에 안은 고양이와 함께 산을 내려왔다.<br>' : ''}도달 웨이브 <b>${G.wave} / ${totalWaves()}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
     생존 시간 <b>${Math.floor(G.time / 60)}분 ${Math.floor(G.time % 60)}초</b><br>점수 <b>${Math.floor(G.score)}</b>`;
 }
 
@@ -1077,7 +1124,7 @@ function startGame(sandbox = false) {
 }
 function toMainMenu() {
   document.exitPointerLock?.();
-  clearWorld(); G = null; mode = 'menu'; setMusicMode('menu'); houseLight.intensity = 0; if (windGain) windGain.gain.value = 0.08;
+  clearWorld(); showDialog(false); G = null; mode = 'menu'; setMusicMode('menu'); houseLight.intensity = 0; if (windGain) windGain.gain.value = 0.08;
   ui.hud.classList.add('hidden'); showTouch(false);
   if (menuMomo) scene.add(menuMomo);
   menu.show('menu', { replace: true });
@@ -1130,7 +1177,8 @@ let introT = 0, introDone = false;
 const introCurve = new THREE.CatmullRomCurve3([
   new THREE.Vector3(-230, 150, 260), new THREE.Vector3(-120, 90, 150), new THREE.Vector3(-40, 40, 70), new THREE.Vector3(-8, 8, 22), new THREE.Vector3(-2.5, 3.2, 7.5),
 ]);
-const introLines = [[0.6, 3.2, '깊은 산속, 새벽 3시 13분', '깊은 산속, 새벽 세 시 십삼 분'], [3.4, 5.9, '그것들이 내려온다', '그것들이, 내려온다']];
+const INTRO_TURN = 8.9; // 모모가 돌아보는 시각(초)
+const introLines = [[0.6, 3.1, '깊은 산속, 새벽 3시 13분', '깊은 산속, 새벽 세 시 십삼 분'], [3.3, 6.2, '잃어버린 내 고양이를 찾으러 왔다', '잃어버린 내 고양이를 찾으러 왔다'], [6.4, 8.6, '그런데, 그것들이 내려온다', '그런데. 그것들이, 내려온다']];
 let introSpoken = 0;
 function enterIntro() {
   AC?.resume(); startWind(); initMusic(AC); setMusicMode('menu'); introSpoken = 0;
@@ -1140,12 +1188,12 @@ function enterIntro() {
 function endIntro() {
   if (mode !== 'intro') return;
   $('intro').classList.add('hidden'); $('introtitle').classList.remove('show'); $('introtext').classList.remove('show');
-  if (introT < 6.2) stopSpeech();
+  if (introT < INTRO_TURN) stopSpeech();
   mode = 'menu'; menu.show('menu', { replace: true });
 }
 function updateIntro(dt) {
   introT += dt;
-  const T = 9.5, p = Math.min(1, introT / 7);
+  const T = INTRO_TURN + 3.3, p = Math.min(1, introT / (INTRO_TURN + 0.8));
   const e = 1 - Math.pow(1 - p, 3);
   camera.position.copy(introCurve.getPoint(e));
   camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 2);
@@ -1158,8 +1206,8 @@ function updateIntro(dt) {
     const idx = introLines.indexOf(line) + 1;
     if (introSpoken < idx) { introSpoken = idx; speak(line[3], { rate: 0.8, pitch: 0.5 }); } // 자막 읽기
   } else tx.classList.remove('show');
-  if (menuMomo) { menuMomo.rotation.y = introT > 6.2 ? 0 : Math.PI; } // 등지고 있다가 6.2초에 돌아봄
-  if (introT > 6.2 && !introDone) {
+  if (menuMomo) { menuMomo.rotation.y = introT > INTRO_TURN ? 0 : Math.PI; } // 등지고 있다가 INTRO_TURN 초에 돌아봄
+  if (introT > INTRO_TURN && !introDone) {
     introDone = true; sfx.scream(new THREE.Vector3(0, 2, 0), 0.85); G_shakeIntro = 0.6;
     $('introtitle').classList.add('show');
     setTimeout(() => { if (mode === 'intro') speak('모모. 산 속의 열여덟 웨이브', { rate: 0.75, pitch: 0.4, interrupt: false }); }, 700);
@@ -1519,6 +1567,198 @@ function updateEnemies(dt) {
   }
 }
 
+// ───────────────────────── 동료 기사 ─────────────────────────
+function removeAlly() { if (knight) scene.remove(knight.group); showDialog(false); setPrompt(''); }
+function spawnAlly() { // 무작위 집의 넓은 실내 바닥에
+  if (!knight) return false;
+  const H = HOUSES[Math.floor(Math.random() * HOUSES.length)], g = H.g, m = H.nav.mask(0.15), cells = [];
+  for (let k = 3; k < g.nz - 3; k++) for (let i = 3; i < g.nx - 3; i++) {
+    let ok = true; for (let a = -2; a <= 2 && ok; a++) for (let b = -2; b <= 2 && ok; b++) if (g.flags[(k + a) * g.nx + i + b] !== 2) ok = false;
+    const x = g.x0 + (i + 0.5) * g.cell, z = g.z0 + (k + 0.5) * g.cell;
+    if (ok && m[H.nav.cellAt(x, z)] && !g.heal.some(h => Math.hypot(h[0] - x, h[1] - z) < 1.2)) cells.push([x, z]);
+  }
+  if (!cells.length) return false;
+  const [x, z] = toWorld(H, ...cells[Math.floor(Math.random() * cells.length)]);
+  knight.group.position.set(x, groundAt(x, z), z); knight.group.rotation.y = Math.random() * 6.28; knight.setWeapon(null); scene.add(knight.group);
+  G.ally = { mesh: knight.group, R: 0.15, scale: 1.2, props: [], side: 0, sideT: 0, markT: 0, markX: 0, markZ: 0, joined: false, weapon: null, cd: 0, scan: 0, target: null, follow: false, farT: 0, speed: 0, house: H };
+  return true;
+}
+function turnTo(m, yaw, k) { const d = yaw - m.rotation.y; m.rotation.y += Math.atan2(Math.sin(d), Math.cos(d)) * Math.min(1, k); }
+const _ao = new THREE.Vector3(), _at = new THREE.Vector3(), _ad = new THREE.Vector3();
+function allySees(e) { // 가슴 높이에서 귀신 몸통까지 벽·바위·지형이 안 가리는지
+  _ao.copy(G.ally.mesh.position); _ao.y += 1.5; hitCenter(e, e.hb[1], _at); _ad.subVectors(_at, _ao); const d = _ad.length(); _ad.divideScalar(d);
+  return houseHit(_ao, _ad, d) < 0 && terrainHit(_ao, _ad, d - 0.5) < 0 && rockHit(_ao, _ad, d) < 0;
+}
+function allyCanWalk(a, p) { // 집 벽에 안 막히고 곧장 갈 수 있는지
+  for (const H of new Set([navHouse(a.mesh.position.x, a.mesh.position.z), navHouse(p.x, p.z)]))
+    if (H && !H.nav.lineFree(H.nav.mask(a.R), ...toLocal(H, a.mesh.position.x, a.mesh.position.z), ...toLocal(H, p.x, p.z))) return false;
+  return true;
+}
+function hurtByAlly(e, dmg) { e.hp -= dmg; e.flash = 0.08; if (e.hp <= 0) killEnemy(e, false); }
+function updateAlly(dt) {
+  const a = G.ally; if (!a) return;
+  const m = a.mesh.position, p = player.pos, dx = p.x - m.x, dz = p.z - m.z, dist = Math.hypot(dx, dz);
+  // 대화 안내: 가까이서 기사를 볼 때
+  const facing = (-Math.sin(player.yaw) * -dx - Math.cos(player.yaw) * -dz) / (dist || 1);
+  const near = dist < 3 && facing > (a.joined ? 0.85 : 0.3) && Math.abs(p.y - m.y) < 1.5 && !wallBetween(a);
+  const key = input.device === 'kb' ? `${keyName(settings.kb.talk)} · ` : input.device === 'pad' ? `${PAD_NAMES[settings.pad.talk]} · ` : '';
+  setPrompt(near ? key + (a.joined ? '무기 바꿔 주기' : '대화하기') : '');
+  if (near && input.talk) { startTalk(); return; }
+  if (!a.joined) { if (dist < 9) turnTo(a.mesh, Math.atan2(dx, dz), dt * 4); knight.update(dt, 0); return; }
+
+  const W = ALLY[a.weapon], melee = a.weapon === 'katana';
+  // 목표: 가장 가까운 귀신 (0.2초마다)
+  a.scan -= dt;
+  if (a.scan <= 0 || a.target?.dying) {
+    a.scan = 0.2; a.target = null;
+    const list = enemies.filter(e => !e.dying).map(e => ({ e, d: Math.hypot(e.mesh.position.x - m.x, e.mesh.position.z - m.z) - (melee ? e.scale * 0.5 : 0), pd: Math.hypot(e.mesh.position.x - p.x, e.mesh.position.z - p.z) }))
+      .filter(o => melee ? o.pd < W.range : o.d < W.range).sort((u, w) => u.d - w.d).slice(0, 6);
+    for (const { e } of list) if (melee ? allyCanWalk(a, e.mesh.position) : allySees(e)) { a.target = e; break; }
+  }
+  const T = a.target, tx = T ? T.mesh.position.x - m.x : 0, tz = T ? T.mesh.position.z - m.z : 0, td = Math.hypot(tx, tz) || 1, reach = T ? 1.7 + T.scale * 0.5 : 0;
+  // 이동: 칼이면 귀신에게, 아니면 플레이어를 따라감 (4.5m 넘게 떨어지면 출발, 3m 안이면 멈춤)
+  let st = null, sp = 0;
+  if (melee && T && dist < 25) { if (td > reach * 0.85) { st = { x: tx / td, z: tz / td, direct: true, hold: false }; sp = ALLY.run; } a.follow = false; }
+  else {
+    a.follow = dist > (a.follow ? 3 : 4.5);
+    if (a.follow) { st = steer(a); sp = dist > 14 ? ALLY.sprint : dist > 6 ? ALLY.run : ALLY.walk + 2; }
+    else if (dist < 1.2 && dist > 0.01) { st = { x: -dx / dist, z: -dz / dist, direct: true, hold: false }; sp = ALLY.walk; } // 너무 붙으면 비켜 줌
+  }
+  const ox = m.x, oz = m.z;
+  if (st) { st = avoidProps(a, st, T && melee ? td : Math.max(dist, 1), dt); if (!st.hold) moveEnemy(a, st.x * sp * dt, st.z * sp * dt); }
+  // 너무 멀어진 채 2초면 플레이어 뒤쪽으로 옮겨 줌 (플레이어가 집 밖일 때)
+  a.farT = dist > 40 ? a.farT + dt : 0;
+  if (a.farT > 2) for (let i = 0; i < 12; i++) {
+    const ang = player.yaw + (Math.random() - .5) * 2, x = p.x + Math.sin(ang) * 8, z = p.z + Math.cos(ang) * 8;
+    if (spotFree(x, z, a.R)) { m.x = x; m.z = z; a.farT = 0; sfx.whisper(m); break; }
+  }
+  const moved = Math.min(ALLY.sprint, Math.hypot(m.x - ox, m.z - oz) / Math.max(dt, 1e-3)); a.speed += (moved - a.speed) * Math.min(1, dt * 10);
+  m.y += (groundAt(m.x, m.z) - m.y) * Math.min(1, dt * 12);
+  const yaw = T ? Math.atan2(tx, tz) : st && !st.hold ? Math.atan2(st.x, st.z) : null; if (yaw !== null) turnTo(a.mesh, yaw, dt * 9);
+
+  // 공격
+  a.cd -= dt; let pitch = 0;
+  if (T) { hitCenter(T, T.hb[1], _at); pitch = Math.max(-0.7, Math.min(0.7, Math.atan2(_at.y - m.y - 1.5, td))); }
+  const off = T ? Math.abs(Math.atan2(Math.sin(yaw - a.mesh.rotation.y), Math.cos(yaw - a.mesh.rotation.y))) : 9;
+  if (T && a.cd <= 0 && off < 0.35 && (!melee || td < reach)) {
+    a.cd = W.cd * (0.9 + Math.random() * 0.2);
+    if (melee) { knight.swing(); sfx.whoosh(m); }
+    else {
+      knight.fire(); const mz = knight.muzzle(new THREE.Vector3()), sg = a.weapon === 'shotgun'; sg ? sfx.blast(m) : sfx.shot(m);
+      const hit = Math.random() < W.acc, n = sg ? 6 : 1;
+      for (let i = 0; i < n; i++) { const s = hit ? (sg ? 0.5 : 0.1) * T.scale : 1.6; addTracer(mz, _at.clone().add(new THREE.Vector3((Math.random() - .5) * s, (Math.random() - .5) * s, (Math.random() - .5) * s))); }
+      if (hit) { burst(_at, 0x881111, 4); hurtByAlly(T, W.dmg * (sg ? 1 - 0.6 * Math.min(1, Math.max(0, (td - 6) / 12)) : 1)); }
+    }
+  }
+  if (knight.update(dt, a.speed, pitch)) { // 칼이 닿는 순간: 쉬움·보통은 앞쪽 모두, 어려움·악몽은 한 마리
+    const fx = Math.sin(a.mesh.rotation.y), fz = Math.cos(a.mesh.rotation.y);
+    const inArc = enemies.filter(e => { const ex = e.mesh.position.x - m.x, ez = e.mesh.position.z - m.z, d = Math.hypot(ex, ez) || 1; return !e.dying && d < 2.2 + e.scale * 0.5 && (ex * fx + ez * fz) / d > 0.5 && allyCanWalk(a, e.mesh.position); });
+    const hits = D().cleave ? inArc : inArc.filter(e => e === a.target).slice(0, 1);
+    for (const e of hits) { e.stun = e.boss ? 0.1 : 0.35; e.backoff = e.boss ? 0.5 : 4; burst(hitCenter(e, e.hb[1], _at), 0x881111, 8, 4); hurtByAlly(e, W.dmg * (hits.length > 1 ? KATANA.multi : 1)); }
+    if (hits.length) sfx.slash(m);
+  }
+}
+
+// ───────────────────────── 엔딩: 동굴과 고양이 ─────────────────────────
+function reshapeTerrain(px, pz) { // 동굴 자리 근처 지형 정점만 다시 계산
+  const pos = terrain.geometry.attributes.position, R = CAVE_DIM.pad + 14;
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i); if (Math.hypot(x - px, z - pz) < R) pos.setY(i, heightAt(x, z)); }
+  pos.needsUpdate = true; terrain.geometry.computeVertexNormals();
+}
+function removeCave() {
+  if (!CAVE) return; const { px, pz, mesh, cat, hidden } = CAVE; CAVE = null;
+  scene.remove(mesh, cat); mesh.geometry.dispose(); hidden.forEach(it => { it.off = false; }); reshapeTerrain(px, pz); updateProps(true);
+}
+function placeCave() { // 플레이어 반대편 맵 끝. ±20° 안에서 가장 평평한 곳
+  const p = player.pos, R = CFG.arenaR - 22, far = Math.hypot(p.x, p.z) > 5 ? Math.atan2(-p.z, -p.x) : Math.atan2(Math.cos(player.yaw), Math.sin(player.yaw)); let best = null;
+  for (let k = -6; k <= 6; k++) {
+    const a = far + k * 0.058, cx = Math.cos(a), cz = Math.sin(a); let lo = Infinity, hi = -Infinity;
+    for (let u = -10; u <= 10; u += 5) for (let v = -8; v <= 16; v += 6) { const h = heightRaw(cx * (R + v) - cz * u, cz * (R + v) + cx * u); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    const score = hi - lo + Math.abs(k) * 0.2; if (!best || score < best.score) best = { score, x: cx * R, z: cz * R };
+  }
+  const { x, z } = best, yaw = Math.atan2(x, z), C = { x, z, y: heightRaw(x, z), c: Math.cos(yaw), s: Math.sin(yaw), hidden: [], t: 0, meow: 1.5 };
+  [C.px, C.pz] = toWorld(C, 0, CAVE_DIM.padZ); [C.lx, C.lz] = toWorld(C, 0.8, CAVE_DIM.cat - 1.5);
+  for (const P of Object.values(PROPS)) for (const it of P.list) if (!it.off && Math.hypot(it.x - C.px, it.z - C.pz) < CAVE_DIM.pad + 3 + it.sc * 0.4) { it.off = true; C.hidden.push(it); }
+  C.mesh = buildCave(vnoise); C.mesh.position.set(x, C.y, z); C.mesh.rotation.y = yaw;
+  C.cat = new THREE.Mesh(catGeo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 })); const [kx, kz] = toWorld(C, 0, CAVE_DIM.cat);
+  C.cat.scale.setScalar(0.42); C.cat.position.set(kx, C.y, kz); C.cat.rotation.y = yaw + Math.PI;
+  CAVE = C; scene.add(C.mesh, C.cat); reshapeTerrain(C.px, C.pz); updateProps(true);
+}
+function startFind() { // 마지막 웨이브를 깬 뒤
+  clearShocks(); G.state = 'find'; G.score += 250 * G.wave; placeCave();
+  banner(`마지막 웨이브 클리어<br><small>멀리서 고양이 울음소리가 들린다</small><br><small>지도의 분홍 점, 산 끝 동굴로 가자</small>`, 5);
+  speak('멀리서, 고양이 울음소리가 들린다');
+}
+function animCat(dt) {
+  const c = CAVE.cat, p = player.pos; CAVE.t += dt; c.scale.y = 0.42 * (1 + Math.sin(CAVE.t * 2.2) * 0.012);
+  if (Math.hypot(p.x - c.position.x, p.z - c.position.z) < 9) turnTo(c, Math.atan2(p.x - c.position.x, p.z - c.position.z), dt * 3);
+}
+function updateFind(dt) {
+  if (G.state !== 'find' || !CAVE) return;
+  animCat(dt); const c = CAVE.cat.position, p = player.pos, dx = c.x - p.x, dz = c.z - p.z, d = Math.hypot(dx, dz);
+  CAVE.meow -= dt;
+  if (CAVE.meow <= 0) { CAVE.meow = 4 + Math.random() * 3; const k = Math.min(1, 14 / (d || 1)); sfx.meow(new THREE.Vector3(p.x + dx * k, p.y + 1, p.z + dz * k), 0.8); } // 멀어도 방향은 들리게
+  if (d < 2.6 && Math.abs(p.y - c.y) < 2) startCatTalk();
+}
+const CAT_TALK = [['나', '여기 있었구나! 얼마나 찾았는지 알아?'], ['고양이', '야옹.'], ['나', '많이 무서웠지. 이제 집에 가자.']];
+const CAT_TALK_KNIGHT = ['기사', '……찾던 것이 이 아이였나. 가라. 이 산은 다시 내가 지키마.'];
+function startCatTalk() {
+  G.talk = { lines: G.ally?.joined ? [...CAT_TALK.slice(0, 2), CAT_TALK_KNIGHT, CAT_TALK[2]] : CAT_TALK, gift: false, i: 0, sel: 0, wait: 0.5, fire: true, moveY: 0 };
+  setPrompt(''); showDialog(true); renderTalk(true);
+}
+
+// ── 대화: 진행되는 동안 게임은 멈춤 ──
+const TALK = [
+  ['기사', '……살아 있는 인간이라니. 여섯 번의 습격을 버틴 게 너였나.'],
+  ['나', '당신은 누구죠? 저것들과 한패인가요?'],
+  ['기사', '한때 이 산을 지키던 기사였다. 저것들에게 검을 빼앗기고, 죽지도 못하는 몸이 되었지.'],
+  ['나', '잃어버린 고양이를 찾으러 왔어요. 혼자서는 끝까지 못 버텨요. 같이 싸워 주세요.'],
+  ['기사', '고양이라……. 저것들이 다 사라져야 울음소리라도 들리겠지. 좋다, 손에 쥘 것을 다오. 무엇을 주겠나?'],
+];
+const TALK_AGAIN = [['기사', '다른 무기를 주겠나?']];
+const GIFTS = [['gun', 'AK-47', '멀리서 꾸준히 쏨'], ['shotgun', '샷건', '가까이서 크게 한 방'], ['katana', '카타나', '달려들어 벰']];
+let promptText = '';
+function setPrompt(text) { if (text === promptText) return; promptText = text; $('prompt').textContent = text; $('prompt').classList.toggle('show', !!text); ui.touchEl.classList.toggle('cantalk', !!text); }
+function showDialog(on) { $('dialog').classList.toggle('hidden', !on); }
+function startTalk() {
+  G.talk = { lines: G.ally.joined ? TALK_AGAIN : TALK, gift: true, i: 0, sel: Math.max(0, GIFTS.findIndex(g => g[0] === G.ally.weapon)), wait: 0.3, fire: true, moveY: 0 };
+  setPrompt(''); showDialog(true); renderTalk(true);
+}
+function renderTalk(voice) {
+  const t = G.talk, [who, text] = t.lines[t.i], last = t.gift && t.i === t.lines.length - 1;
+  $('dlg-name').textContent = who; $('dlg-name').classList.toggle('me', who === '나'); $('dlg-text').textContent = text;
+  $('dlg-choices').innerHTML = last ? GIFTS.map((g, i) => `<button data-gift="${i}" class="${i === t.sel ? 'sel' : ''}"><i>${i + 1}</i><b>${g[1]}</b><small>${g[2]}</small></button>`).join('') : '';
+  $('dlg-hint').textContent = last ? (input.device === 'touch' ? '줄 무기를 누르세요' : input.device === 'pad' ? '↑↓ 고르기 · A 주기' : '숫자 1~3으로 주기') : input.device === 'touch' ? '눌러서 계속' : input.device === 'pad' ? 'A 계속' : `${keyName(settings.kb.talk)} / 클릭으로 계속`;
+  if (who === '고양이') sfx.meow(CAVE.cat.position, 1);
+  if (voice && who === '기사') speak(text, { rate: 0.8, pitch: 0.3 });
+}
+function advanceTalk(gift) {
+  const t = G?.talk; if (!t || t.wait > 0) return;
+  if (t.i < t.lines.length - 1) { t.i++; t.wait = 0.25; renderTalk(true); return; }
+  if (!t.gift) { G.talk = null; showDialog(false); endGame(true); return; } // 고양이와의 대화가 끝나면 엔딩
+  if (gift === undefined) return;
+  const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift];
+  a.joined = true; a.weapon = k; a.cd = 0.5; knight.setWeapon(k);
+  G.talk = null; showDialog(false); clearInput(); inputGrace = 0.3; sfx.pickup();
+  pickupToast(first ? `기사가 ${name}${k === 'katana' ? '를' : '을'} 들고 합류했다` : `기사에게 ${name}${k === 'katana' ? '를' : '을'} 줬다`);
+  if (first) speak('네 뒤는 내가 맡지', { rate: 0.8, pitch: 0.3 });
+}
+function updateTalk(dt, pad) {
+  const t = G.talk, a = G.ally, last = t.gift && t.i === t.lines.length - 1; t.wait -= dt;
+  const m = (t.gift ? a.mesh : CAVE.cat).position, eyeY = t.gift ? 1.55 : 0.25;
+  if (a) { turnTo(a.mesh, Math.atan2(player.pos.x - a.mesh.position.x, player.pos.z - a.mesh.position.z), dt * 5); knight.update(dt, 0); }
+  if (!t.gift) animCat(dt);
+  // 카메라가 상대 얼굴을 보게
+  const ex = m.x - camera.position.x, ez = m.z - camera.position.z, k = Math.min(1, dt * 5), d = Math.atan2(-ex, -ez) - player.yaw;
+  player.yaw += Math.atan2(Math.sin(d), Math.cos(d)) * k; player.pitch += (Math.atan2(m.y + eyeY - camera.position.y, Math.hypot(ex, ez)) - player.pitch) * k; camera.rotation.set(player.pitch, player.yaw, 0);
+  const fire = input.fire && !t.fire; t.fire = input.fire;
+  const my = Math.abs(input.moveY) > 0.5 ? Math.sign(input.moveY) : 0, step = pad.down || pad.right ? 1 : pad.up || pad.left ? -1 : input.device === 'kb' && my && my !== t.moveY ? -my : 0; t.moveY = my;
+  if (last && step) { t.sel = (t.sel + step + GIFTS.length) % GIFTS.length; renderTalk(false); }
+  if (last && input.pick) advanceTalk(input.pick - 1);
+  else if (input.talk || pad.a || fire || (input.jump && input.device === 'kb')) advanceTalk(last ? t.sel : undefined);
+}
+$('dialog').addEventListener('click', e => { const b = e.target.closest('[data-gift]'); advanceTalk(b ? +b.dataset.gift : undefined); });
+
 // ── 보스 파동: 지형을 따라 퍼지는 빛나는 고리. 벽은 통과함 (집 안에 숨어도 점프로 피해야 함) ──
 const shocks = [], SHOCK_SEG = 96;
 function clearShocks() { for (const w of shocks) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); } shocks.length = 0; }
@@ -1576,12 +1816,14 @@ function updateWaves(dt) {
     if (G.timer <= 0) { G.state = 'fight'; G.spawnCd = 0; }
   } else if (G.state === 'fight') {
     if (G.toSpawn <= 0 && enemies.length === 0) {
-      if (G.wave >= totalWaves()) { endGame(true); return; }
+      if (G.wave >= totalWaves()) { startFind(); return; }
       const ammo = Math.round((50 + G.wave * 6) * D().ammo);
       G.ammo.gun.res = Math.min(GUNS.gun.max, G.ammo.gun.res + ammo);
       G.score += 250 * G.wave;
       banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} AK-47 탄약</small>`, 2.5);
-      speak(`웨이브 ${G.wave} 클리어`);
+      const came = G.wave >= ALLY.wave && !G.ally && spawnAlly();
+      if (came) banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} AK-47 탄약</small><br><small>어느 집에 낯선 기사가 나타났다 · 지도의 초록 점</small>`, 2.6);
+      speak(`웨이브 ${G.wave} 클리어${came ? '. 어느 집에, 낯선 기사가 나타났다' : ''}`);
       setTimeout(() => { if (!G.over && G.state === 'cleared') nextWave(); }, 2600);
       G.state = 'cleared';
     }
@@ -1618,6 +1860,8 @@ function drawMinimap() {
     const g = H.g; c.save(); c.translate(mx, mz); c.rotate(player.yaw - H.yaw); c.scale(k, k);
     c.drawImage(housePlan(H), g.x0, g.z0, g.nx * g.cell, g.nz * g.cell); c.restore();
   }
+  if (CAVE) dot(CAVE.cat.position.x, CAVE.cat.position.z, 11, '#ff8ad0', true);
+  if (G.ally) dot(G.ally.mesh.position.x, G.ally.mesh.position.z, 9, '#46e88a', true);
   for (const w of shocks) { const [mx, mz] = at(w.x, w.z); c.strokeStyle = 'rgba(200,120,255,.9)'; c.lineWidth = 4; c.beginPath(); c.arc(mx, mz, w.r * k, 0, 7); c.stroke(); }
   for (const q of pickups) dot(q.mesh.position.x, q.mesh.position.z, 5, q.type === 'shell' ? '#5a8cff' : '#ffc83c');
   for (const e of enemies) if (!e.dying) dot(e.mesh.position.x, e.mesh.position.z, e.boss ? 13 : 7, e.boss ? '#c05cff' : '#ff4038', true);
@@ -1644,7 +1888,7 @@ function updateHUD(dt) {
   ui.wave.textContent = `WAVE ${G.wave} / ${totalWaves()}` + (sbx ? ` · 샌드박스${sbx.god ? ' · 무적' : ''}${sbx.fly ? ' · 날기' : ''}` : '');
   ui.touchEl.classList.toggle('flying', !!sbx?.fly);
   const left = G.toSpawn + enemies.filter(e => !e.dying).length;
-  ui.enemies.textContent = G.state === 'intermission' ? `다음 웨이브까지 ${Math.ceil(G.timer)}초` : `남은 귀신 ${left}`;
+  ui.enemies.textContent = G.state === 'find' ? `고양이를 찾으세요 · 지도의 분홍 점 (${Math.round(Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z))}m)` : G.state === 'intermission' ? `다음 웨이브까지 ${Math.ceil(G.timer)}초` : `남은 귀신 ${left}`;
   const ps = pstat();
   ui.hp.style.width = `${Math.min(100, G.hp / ps.hp * 100)}%`; ui.hpt.textContent = Math.ceil(G.hp);
   ui.st.style.width = `${Math.min(100, G.sta / ps.sta * 100)}%`; ui.stt.textContent = Math.floor(G.sta); ui.st.classList.toggle('tired', G.exhausted);
@@ -1697,16 +1941,21 @@ function frame() {
     if (G.paused) { if (padEdges.start && menu.current() === 'pause') resumeGame(); }
     else if (!G.over) {
       pollInput(dt, G.ads);
-      if (inputGrace > 0) { inputGrace -= dt; input.jump = input.slide = input.reload = input.pause = input.fire = false; }
+      if (inputGrace > 0) { inputGrace -= dt; input.jump = input.slide = input.talk = input.reload = input.pause = input.fire = false; }
       if (input.pause) { pauseGame(); }
       else {
+        if (G.talk) { updateTalk(dt, padEdges); updateHUD(dt); }
+        else {
         G.time += dt;
         updateAimAssist();
         updatePlayer(dt); updateWeapon(dt); updateWaves(dt);
         if (!G.over) updateEnemies(dt);
         if (!G.over) updateShocks(dt);
         if (!G.over) updateHouses(dt);
+        if (!G.over) updateAlly(dt);
+        if (!G.over) updateFind(dt);
         updatePickups(dt); updateHUD(dt);
+        }
       }
     }
   }
@@ -1761,4 +2010,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
