@@ -131,6 +131,7 @@ const SB_TABS = [
     sbc('teleport', '순간이동'),
   ] },
   { id: 'sbboss', label: '보스', rows: () => [
+    sbc('shock', '파동 스킬', '점프로 피하는 충격파'),
     { sect: '중간보스 (× = 같은 웨이브 일반 귀신 대비)' },
     sb('midSize', '크기', 0.5, 10, 0.1),
     sb('midHp', '체력', 0.5, 200, 0.5),

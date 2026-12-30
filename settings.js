@@ -46,7 +46,7 @@ export const DEFAULTS = {
     waves: 18, startWave: 1, midEvery: 6, finalBoss: true, bossCount: 1, breakTime: 7,
     count: 1, hp: 1, dmg: 1, speed: 1, size: 1, teleport: true,
     midSize: 2, midHp: 8, midDmg: 2.2, midSpeed: 0.95,
-    finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.8,
+    finalSize: 2.5, finalHp: 12, finalDmg: 2.8, finalSpeed: 0.8, shock: true,
     playerHP: 100, stamina: 100, gunDmg: 28, katanaDmg: 50, moveSpeed: 1, jump: 1,
     god: false, fly: false, flySpeed: 15, infAmmo: false, infStamina: false, healAmount: 35,
   },

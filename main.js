@@ -24,6 +24,9 @@ const CFG = {
   bossMid: { size: 2, hp: 8, dmg: 2.2, speed: 0.95 },        // 6·12 웨이브 중간보스: 일반의 2배
   bossFinal: { size: 2 * 2.5, hp: 12, dmg: 2.8, speed: 0.8 }, // 18 웨이브 최종보스: 중간보스의 2.5배
 };
+// 보스 스킬 '파동': 떠올랐다가(windup초) 땅을 내리치면 고리 모양 파동이 퍼짐. 고리가 지나는 순간 발이 clear(m)보다 높으면 피함
+// cd: 다음 사용까지 최소~최대 초, dmg: 보스 공격력 대비, gap: 보스가 여럿이어도 이 간격(초)보다 자주 안 나옴
+const SHOCK = { windup: 1.1, cd: [6, 10], gap: 2.5, speed: 14, range: { mid: 32, final: 42 }, dmg: 0.7, clear: 0.25 };
 // 웨이브별 괴물 스탯: 갈수록 체력↑ 속도↑
 const waveStats = (w) => ({
   count: 5 + w * 2,
@@ -437,6 +440,18 @@ const sfx = {
     const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(2500, t); f.frequency.linearRampToValueAtTime(900, t + .6); f.Q.value = 6;
     const g = AC.createGain(); env(g, t, .05, .5, .6); n.connect(f).connect(g).connect(spatial(pos)); n.start(t, Math.random()); n.stop(t + .8);
   },
+  charge(pos) { // 파동 준비: 점점 높아지는 울림
+    if (!AC) return; const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(60, t); o.frequency.exponentialRampToValueAtTime(320, t + SHOCK.windup);
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+    env(g, t, SHOCK.windup * 0.85, 1, .2); o.connect(f).connect(g).connect(spatial(pos)); o.start(t); o.stop(t + SHOCK.windup + .2);
+  },
+  slam(pos) { // 내리침
+    if (!AC) return; const t = AC.currentTime, out = spatial(pos), o = AC.createOscillator(), g = AC.createGain();
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(28, t + .6); env(g, t, .005, 2, .7); o.connect(g).connect(out); o.start(t); o.stop(t + .8);
+    const n = AC.createBufferSource(); n.buffer = noiseBuf; const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700;
+    const g2 = AC.createGain(); env(g2, t, .005, 1.4, .8); n.connect(f).connect(g2).connect(out); n.start(t, Math.random()); n.stop(t + 1);
+  },
   die(pos) { this.scream(pos, 0.6); },
   swing() {
     if (!AC) return; const t = AC.currentTime; const n = AC.createBufferSource(); n.buffer = noiseBuf;
@@ -664,17 +679,19 @@ function bossCfg(kind) {
 function clearWorld() {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
+  clearShocks();
 }
 function newGame(sandbox = false) {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
+  clearShocks();
   G = {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
     mag: CFG.magSize, reserve: Math.round(CFG.startReserve * DIFFICULTY[settings.difficulty].ammo), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
-    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0,
+    recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0,
   };
   G.hp = pstat().hp; G.sta = pstat().sta;
   if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
@@ -740,7 +757,7 @@ function spawnEnemy(boss = false) {
     mesh, mat, boss, scale, R, hp, maxHp: hp, hb: B ? HITBOX_MATRON : HITBOX,
     speed: (B ? s.speed * B.speed : s.nSpeed) * (0.9 + Math.random() * 0.2),
     dmg: B ? s.dmg * B.dmg : s.nDmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
-    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, stun: 0, backoff: 0,
+    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, skillCd: 3 + Math.random() * 3, cast: 0, stun: 0, backoff: 0,
   };
   enemies.push(e);
   if (Math.random() < 0.5 || boss) sfx.scream(mesh.position, boss ? 0.5 : 1);
@@ -1248,6 +1265,7 @@ function updateEnemies(dt) {
     }
   }
   const pp = player.pos;
+  G.shockGap -= dt;
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i], m = e.mesh;
     if (e.dying > 0) {
@@ -1274,6 +1292,17 @@ function updateEnemies(dt) {
     e.screamCd -= dt;
     if (e.screamCd <= 0 && dist < 40) { if (Math.random() < 0.35) sfx.scream(m.position, e.boss ? 0.5 : 0.9 + Math.random() * .3); e.screamCd = 6 + Math.random() * 10; }
 
+    // 보스 파동
+    if (e.boss) {
+      e.skillCd -= dt;
+      if (e.cast > 0) {
+        e.cast -= dt;
+        if (e.cast <= 0) { e.cast = 0; e.skillCd = SHOCK.cd[0] + Math.random() * (SHOCK.cd[1] - SHOCK.cd[0]); releaseShock(e); }
+      } else if (e.skillCd <= 0 && G.shockGap <= 0 && (SBX()?.shock ?? true) && dist < SHOCK.range[e.boss] * 0.8) {
+        e.cast = SHOCK.windup; G.shockGap = SHOCK.gap; sfx.charge(m.position); pickupToast('파동이 온다! 타이밍 맞춰 점프');
+      }
+    }
+
     // 추적 + 분리
     const st = steer(e), push = st.direct ? 1.5 : 0.5; // 문·복도에서는 서로 덜 밀어 막히지 않게
     let vx = st.x, vz = st.z;
@@ -1290,11 +1319,14 @@ function updateEnemies(dt) {
     let sp = !st.hold && (dist > reach * 0.8 || walled) ? e.speed * rush : 0;
     // 때린 직후(또는 칼에 맞은 직후) 잠시 멈춰서 뒤로 물러났다가 다시 덮침
     if (e.stun > 0) { e.stun -= dt; sp = -e.backoff; }
+    if (e.cast > 0) sp = 0; // 파동을 준비하는 동안은 제자리
     // 지그재그로 흔들리며 다가옴 (가까울수록 곧장)
     const wob = !st.direct ? 0 : Math.sin(G.time * 2.2 + e.phase) * 0.35 * Math.min(1, dist / 15);
     moveEnemy(e, (vx - vz * wob) * sp * dt, (vz + vx * wob) * sp * dt);
     const hover = Math.sin(G.time * 3 + e.phase) * 0.12 + 0.15;
-    m.position.y = groundAt(m.position.x, m.position.z) + hover;
+    const cp = e.cast > 0 ? 1 - e.cast / SHOCK.windup : 0; // 천천히 떠올랐다가 마지막 15%에 내리침
+    m.position.y = groundAt(m.position.x, m.position.z) + hover + (cp < 0.85 ? smooth(0, 0.85, cp) : 1 - (cp - 0.85) / 0.15) * e.scale * 0.45;
+    if (m.userData.eye) m.userData.eye.scale.setScalar(0.22 + cp * 0.4);
     // 플레이어를 향해 회전 (모델 정면 +Z). 벽을 돌아가는 중이면 가는 쪽을 봄 (얼굴이 벽을 뚫고 나오지 않게)
     const targetYaw = st.direct || st.hold || (dist < reach && !walled) ? Math.atan2(dx, dz) : Math.atan2(st.x, st.z);
     let dy = targetYaw - m.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -1303,7 +1335,7 @@ function updateEnemies(dt) {
 
     // 공격
     e.atkCd -= dt;
-    if (dist < reach && !walled && Math.abs(pp.y - m.position.y) < 3 && e.atkCd <= 0) {
+    if (e.cast <= 0 && dist < reach && !walled && Math.abs(pp.y - m.position.y) < 3 && e.atkCd <= 0) {
       hurt(e.dmg); e.atkCd = e.boss ? 1.4 : 1.0;
       e.stun = 0.8; e.backoff = 1.6; // 0.8초 멈칫 (살짝 물러남)
       if (G.over) return;
@@ -1314,7 +1346,47 @@ function updateEnemies(dt) {
     e.mat.transparent = e.fadeIn < 1;
     e.flash -= dt;
     if (e.flash > 0) e.mat.emissive.setRGB(0.9, 0.1, 0.1);
+    else if (e.cast > 0) e.mat.emissive.setRGB(0.22 * cp, 0.06 * cp, 0.4 * cp);
     else { const pulse = 0.012 + 0.012 * Math.sin(G.time * 4 + e.phase); e.boss ? e.mat.emissive.setRGB(pulse * 0.25, pulse * 0.1, pulse * 0.3) : e.mat.emissive.setRGB(pulse, 0, 0); } // 매트론은 붉은 기 없이 보랏빛
+  }
+}
+
+// ── 보스 파동: 지형을 따라 퍼지는 빛나는 고리. 벽은 통과함 (집 안에 숨어도 점프로 피해야 함) ──
+const shocks = [], SHOCK_SEG = 96;
+function clearShocks() { for (const w of shocks) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); } shocks.length = 0; }
+function releaseShock(e) {
+  const p = e.mesh.position, g = new THREE.BufferGeometry(), n = SHOCK_SEG + 1, col = new Float32Array(n * 9), idx = [];
+  for (let i = 0; i < n; i++) { // 안쪽(투명) → 마루(밝음) → 바깥 바닥
+    col.set([0, 0, 0, 0.85, 0.5, 1, 0.35, 0.08, 0.6], i * 9);
+    if (i < SHOCK_SEG) for (let k = 0; k < 2; k++) { const a = i * 3 + k, b = a + 3; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  }
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 9), 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx);
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  mesh.frustumCulled = false; scene.add(mesh);
+  const w = { mesh, x: p.x, z: p.z, r: 0.1, max: SHOCK.range[e.boss], dmg: e.dmg * SHOCK.dmg, passed: false };
+  shocks.push(w); shapeShock(w);
+  sfx.slam(p); G.shake = Math.max(G.shake, 0.3); rumble(0.7, 0.3, 180);
+}
+function shapeShock(w) {
+  const A = w.mesh.geometry.attributes.position, rin = Math.max(0, w.r - 2);
+  for (let i = 0; i <= SHOCK_SEG; i++) {
+    const a = i / SHOCK_SEG * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    const x = w.x + c * w.r, z = w.z + s * w.r, y = groundAt(x, z), xi = w.x + c * rin, zi = w.z + s * rin;
+    A.setXYZ(i * 3, xi, groundAt(xi, zi) + 0.08, zi); A.setXYZ(i * 3 + 1, x, y + 0.55, z);
+    A.setXYZ(i * 3 + 2, x + c * 0.35, y + 0.05, z + s * 0.35);
+  }
+  A.needsUpdate = true;
+  w.mesh.material.opacity = Math.min(1, (w.max - w.r) / 6);
+}
+function updateShocks(dt) {
+  for (let i = shocks.length - 1; i >= 0; i--) {
+    const w = shocks[i], p = player.pos; w.r += SHOCK.speed * dt;
+    if (!w.passed && w.r >= Math.hypot(p.x - w.x, p.z - w.z)) { // 고리가 지금 플레이어를 지나감: 한 번만 판정
+      w.passed = true;
+      if (p.y - groundAt(p.x, p.z) > SHOCK.clear) pickupToast('파동 회피!');
+      else { hurt(w.dmg); if (G.over) return; }
+    }
+    if (w.r >= w.max) { scene.remove(w.mesh); w.mesh.geometry.dispose(); w.mesh.material.dispose(); shocks.splice(i, 1); } else shapeShock(w);
   }
 }
 
@@ -1384,6 +1456,7 @@ function drawMinimap() {
     const g = H.g; c.save(); c.translate(mx, mz); c.rotate(player.yaw - H.yaw); c.scale(k, k);
     c.drawImage(housePlan(H), g.x0, g.z0, g.nx * g.cell, g.nz * g.cell); c.restore();
   }
+  for (const w of shocks) { const [mx, mz] = at(w.x, w.z); c.strokeStyle = 'rgba(200,120,255,.9)'; c.lineWidth = 4; c.beginPath(); c.arc(mx, mz, w.r * k, 0, 7); c.stroke(); }
   for (const q of pickups) dot(q.mesh.position.x, q.mesh.position.z, 5, '#ffc83c');
   for (const e of enemies) if (!e.dying) dot(e.mesh.position.x, e.mesh.position.z, e.boss ? 13 : 7, e.boss ? '#c05cff' : '#ff4038', true);
   c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -13); c.lineTo(9, 10); c.lineTo(0, 5); c.lineTo(-9, 10); c.fill(); // 나
@@ -1455,6 +1528,7 @@ function frame() {
         updateAimAssist();
         updatePlayer(dt); updateWeapon(dt); updateWaves(dt);
         if (!G.over) updateEnemies(dt);
+        if (!G.over) updateShocks(dt);
         if (!G.over) updateHouses(dt);
         updatePickups(dt); updateHUD(dt);
       }
@@ -1511,4 +1585,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { switchWeapon, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies };
+window.__game = { switchWeapon, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, shocks, groundAt };
