@@ -15,7 +15,7 @@ python3 -m http.server 8000
 브라우저에서 http://localhost:8000 (데스크톱, 키보드+마우스)
 
 ## 흐름
-이야기: 잃어버린 고양이를 찾으러 산에 온 주인공. 마지막 웨이브까지 버티면 플레이어에게서 가장 먼 맵 끝에 동굴이 생기고, 그 안의 고양이를 찾아야 엔딩 (미니맵 분홍 점, 울음소리 방향, `startFind`·`cave.js`)
+이야기: 잃어버린 고양이를 찾으러 산에 온 주인공. 마지막 웨이브까지 버티면 플레이어에게서 가장 먼 맵 끝에 동굴이 생기고, 그 안의 고양이를 찾아야 엔딩 (미니맵 분홍 점, 울음소리 방향, `startFind`·`cave.js`). 고양이와 대화가 끝나면 달이 뜬 집 거실에 캐릭터와 고양이가 함께 앉아 있는 장면(약 15초, 건너뛰기 가능)이 나오고 그 위에 결과가 표시됨 (`startEnding`·`ending.js`)
 
 클릭/터치/컨트롤러 버튼 → 인트로(건너뛰기 가능) → 메인 메뉴(시작 · 설정) → 게임 설정(난이도 · 그래픽 · 장치 확인) → 게임 시작
 
@@ -47,6 +47,12 @@ python3 -m http.server 8000
 - 구급상자: 빌라 2개, 아파트 3개 (모두 12개)
 - 모델: `models/house_villa(.glb|_lo.glb|.json)`, `models/house_apt(...)`. Meshy 원본(`models/source/house_*.glb`, 색 없음)을 `tools/simplify.mjs`로 줄인 뒤 `tools/bake_house.py`로 미터 단위 변환, 문 뚫기(빌라), 재질별 색+AO, 아파트 지붕 생성, 벽·바닥·실내 격자(json) 생성
   - 재생성: `node tools/simplify.mjs models/source/house_villa.glb v.glb 40000 0.0001` → `python3 tools/bake_house.py v.glb villa models/house_villa.glb models/house_villa.json` (저사양용 `_lo`는 14000/18000 삼각형으로 같은 방식, json은 /dev/null)
+
+## 달과 엔딩 모델
+- 달(`models/moon.glb`): 하늘에 고정되어 떠 있음 (달빛과 같은 방위, 고도 약 33도). 위치·크기는 `MOON_DIR`/`MOON_R`
+- 집(`models/home.glb`)과 캐릭터(`models/hero.glb`)는 엔딩에서만 나옴. 엔딩 동안만 맵 중앙을 평평하게 하고 나무·바위를 치웠다가 되돌림. 자막·길이·카메라는 `ending.js`
+- 원본(`models/source/moon|home|hero.glb`)은 색이 없어 `tools/bake_ending.py`에서 칠함 (달 크레이터 무늬 포함). 집 거실 앞쪽의 떠 있는 발 조각은 캐릭터 자리를 막아서 뺌
+  - 재생성: `python3 tools/bake_ending.py home models/source/home.glb models/home.glb` (moon, hero도 같은 방식)
 
 ## 샌드박스 모드
 메인 메뉴 → 샌드박스. 값은 저장되고, 게임 중에도 일시정지 → 샌드박스 조정으로 바꿀 수 있음 (캐릭터 값은 바로, 귀신·보스 값은 새로 나오는 귀신부터 적용)

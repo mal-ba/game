@@ -19,6 +19,15 @@ button { font-family: inherit; }
 .foot { color: #888; font-size: 13px; margin-top: 18px; }
 #overstats { font-size: 20px; line-height: 1.8; color: #ccc; }
 
+/* 엔딩: 왼쪽에 고양이와 캐릭터가 보이게 결과는 오른쪽에 */
+#over.win { background: linear-gradient(90deg, transparent 30%, rgba(4,6,12,.82) 62%); align-items: flex-end; padding-right: max(16px, 5vw); }
+#over.win > * { width: min(46vw, 560px); }
+#over.win h1 { font-size: clamp(28px, 4.6vw, 60px); letter-spacing: .06em; text-shadow: 0 0 24px #000; }
+#over.win .mbtns { align-items: center; }
+@media (max-height: 480px) { #over.win #overstats { font-size: 14px; line-height: 1.5; margin: 8px 0; } #over.win .mbtns .nav { font-size: 16px; padding: 8px 20px; } }
+@media (orientation: portrait) { #over.win { background: linear-gradient(transparent 35%, rgba(4,6,12,.85) 60%); align-items: center; justify-content: flex-end; padding-right: 16px; } #over.win > * { width: 100%; } }
+#endfade { position: absolute; inset: 0; background: #000; opacity: 0; }
+
 /* ── 게이트 / 로딩 ── */
 #gate { background: #000; }
 .gatebox { width: min(420px, 80vw); }
