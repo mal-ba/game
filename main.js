@@ -117,7 +117,7 @@ function heightAt(x, z) {
   }
   return h;
 }
-// 집 격자 (tools/bake_house.py 가 만든 json): floor/top = cm, flags 1 = 벽, 2 = 실내, 4 = 선반 (몸은 막고 총알은 통과, 실행 중 표시)
+// 집 격자 (tools/bake_house.py 가 만든 json): floor/top/ceil = cm (ceil: 지붕 밑면, -100 = 지붕 없음), flags 1 = 벽, 2 = 실내, 4 = 선반 (몸은 막고 총알은 통과, 실행 중 표시)
 function houseCellOf(H, x, z) {
   const g = H.g; if (!g) return -1;
   const dx = x - H.x, dz = z - H.z; if (dx * dx + dz * dz > (H.r + 3) * (H.r + 3)) return -1;
@@ -132,24 +132,50 @@ function groundAt(x, z) { // 지형 + 집 바닥·계단
 }
 function indoorAt(x, z) { for (const H of HOUSES) { const i = houseCellOf(H, x, z); if (i >= 0 && (H.g.flags[i] & 2)) return H; } return null; }
 // 발 높이 feet 로 (x,z)에 설 수 없는지: 벽이거나 0.5m 넘는 턱 (점프하면 넘을 수 있음)
-const caveBlocked = (x, z) => !!CAVE && caveSolid(...toLocal(CAVE, x, z));
+const caveBlocked = (x, z, feet) => !!CAVE && !(SBX()?.fly && feet > CAVE.y + 6) && caveSolid(...toLocal(CAVE, x, z)); // 날아서 위로 지나가는 건 허용
+const HEAD = 1.8, LEDGE = 0.5; // 플레이어 키, 지붕·벽 위로 올라설 수 있는 턱
 function houseBlocked(x, z, feet) {
-  if (caveBlocked(x, z)) return true;
+  if (caveBlocked(x, z, feet)) return true;
   for (const H of HOUSES) {
     const i = houseCellOf(H, x, z); if (i < 0) continue; const g = H.g;
-    if ((g.flags[i] & 5) && feet < H.y + g.top[i] / 100 - 0.15) return true;
+    if ((g.flags[i] & 5) && feet < H.y + g.top[i] / 100 - LEDGE) return true;
+    if (g.ceil[i] > 0 && feet < H.y + g.top[i] / 100 - LEDGE && feet + HEAD > H.y + g.ceil[i] / 100 + LEDGE) return true; // 지붕 옆면. 살짝 닿는 정도는 resolveY 가 아래로 눌러 줌
     if (g.floor[i] >= 0 && H.y + g.floor[i] / 100 - feet > 0.5) return true;
   }
   return false;
 }
 const BODY = [[0, 0], [0.28, 0], [-0.28, 0], [0, 0.28], [0, -0.28]];
 function bodyBlocked(x, z, feet) { for (const [ox, oz] of BODY) if (houseBlocked(x + ox, z + oz, feet)) return true; return false; }
-function pathBlocked(x0, z0, x1, z1, feet) { // 빠르게 움직여도 얇은 벽을 뚫지 않게 0.12m 간격으로 검사
+function pathBlocked(x0, z0, x1, z1, feet, test = bodyBlocked) { // 빠르게 움직여도 얇은 벽을 뚫지 않게 0.12m 간격으로 검사
   const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.12));
-  for (let k = 1; k <= n; k++) if (bodyBlocked(x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n, feet)) return true;
+  for (let k = 1; k <= n; k++) if (test(x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n, feet)) return true;
   return false;
 }
-// 총알이 집 벽에 막히는지: 집 반경 원과 겹치는 구간만 0.12m 간격으로 진행
+// 발 높이를 from → to 로 옮길 때 실제로 설 수 있는 높이. 지붕은 위에서는 바닥, 아래에서는 천장
+// 몸 둘레까지 보므로 지붕 끝에 걸친 채 벽 속으로 떨어지지 않음
+function resolveY(x, z, from, to) {
+  let lo = groundAt(x, z), hi = Infinity;
+  for (const [ox, oz] of BODY) for (const H of HOUSES) {
+    const i = houseCellOf(H, x + ox, z + oz); if (i < 0) continue; const g = H.g;
+    if (!(g.flags[i] & 5) && g.ceil[i] <= 0) continue;
+    const top = H.y + g.top[i] / 100;
+    if (from >= top - LEDGE) lo = Math.max(lo, top); else if (!(g.flags[i] & 5)) hi = Math.min(hi, H.y + g.ceil[i] / 100 - HEAD);
+  }
+  return { y: Math.max(lo, Math.min(to, hi)), lo, hit: to > hi };
+}
+// 수평 이동: 집 벽·지붕에 막히면 축별로 미끄러짐
+function slideWalls(x0, z0, feet) {
+  const p = player.pos, v = player.vel;
+  // 이미 어딘가에 끼어 있으면 빠져나올 수 있게 몸 둘레 대신 중심만 검사 (중심까지 막혔을 때만 검사 안 함)
+  const test = !bodyBlocked(x0, z0, feet) ? bodyBlocked : !houseBlocked(x0, z0, feet) ? houseBlocked : null;
+  if (!test || !pathBlocked(x0, z0, p.x, p.z, feet, test)) return;
+  if (!pathBlocked(x0, z0, p.x, z0, feet, test)) { p.z = z0; v.z = 0; }
+  else if (!pathBlocked(x0, z0, x0, p.z, feet, test)) { p.x = x0; v.x = 0; }
+  else { p.x = x0; p.z = z0; v.x = v.z = 0; }
+}
+// 그 높이가 지붕 아래(집 안)인지
+function underRoof(x, y, z) { const H = indoorAt(x, z); return H && y < H.y + H.g.top[houseCellOf(H, x, z)] / 100 - LEDGE ? H : null; }
+// 총알이 집 벽·지붕에 막히는지: 집 반경 원과 겹치는 구간만 0.12m 간격으로 진행
 function houseHit(ro, rd, maxD) {
   let best = -1;
   for (const H of HOUSES) {
@@ -159,7 +185,7 @@ function houseHit(ro, rd, maxD) {
     const sq = Math.sqrt(disc), t0 = Math.max(0.3, (-b - sq) / a), t1 = Math.min((-b + sq) / a, best > 0 ? best : maxD);
     for (let t = t0; t < t1; t += 0.12) {
       const x = ro.x + rd.x * t, y = ro.y + rd.y * t, z = ro.z + rd.z * t, i = houseCellOf(H, x, z);
-      if (i >= 0 && (H.g.flags[i] & 1) && y < H.y + H.g.top[i] / 100 && y > H.y - 0.5) { best = t; break; }
+      if (i >= 0 && y < H.y + H.g.top[i] / 100 && ((H.g.flags[i] & 1) ? y > H.y - 0.5 : H.g.ceil[i] > 0 && y > H.y + H.g.ceil[i] / 100)) { best = t; break; }
     }
   }
   return best;
@@ -287,7 +313,8 @@ function moveEnemy(e, sx, sz) {
 }
 const _wo = new THREE.Vector3(), _wd = new THREE.Vector3();
 function wallBetween(e) { // 플레이어와 귀신 사이를 벽이 가리는지 (벽 너머로 때리지 못하게)
-  const p = player.pos, m = e.mesh.position, d = Math.hypot(m.x - p.x, m.z - p.z); if (d < 0.3) return false;
+  const p = player.pos, m = e.mesh.position, d = Math.hypot(m.x - p.x, m.z - p.z); if (!underRoof(p.x, p.y, p.z) !== !underRoof(m.x, m.y, m.z) && Math.abs(p.y - m.y) > 1.5) return true; // 한쪽만 지붕 아래
+  if (d < 0.3) return false;
   _wo.set(p.x, p.y + 1.2, p.z); _wd.set((m.x - p.x) / d, 0, (m.z - p.z) / d);
   return houseHit(_wo, _wd, d) > 0;
 }
@@ -630,7 +657,7 @@ function makeIcon(geo, id, tilt) {
 async function loadAssets() {
   const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat'];
   const [loaded, houseGrids] = await Promise.all([Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`))),
-    Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=1`).then(r => r.json())))]);
+    Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=2`).then(r => r.json())))]);
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
   const [ak, , , momo, momoLow] = loaded;
   // 카타나: 원본은 칼끝 -X, 손잡이 +X. 손잡이(x≈0.65)를 손 위치(피벗)에 맞추고 칼날이 위로 서게
@@ -701,12 +728,25 @@ async function loadAssets() {
 
 // ───────────────────────── 집 / 구급상자 ─────────────────────────
 const houseLight = new THREE.PointLight(0xffc68a, 0, 16, 1.6); scene.add(houseLight); // 집 안에서만 켜지는 따뜻한 불빛
-const medkits = [];
+const medkits = []; // extra: 샌드박스 구급상자 배수로만 나오는 자리
+const MED_MAX = 5;  // 샌드박스 구급상자 배수 최대 (menu.js 슬라이더와 같게)
+function extraMedSpots(H) { // 문에서 걸어갈 수 있는 실내 칸 중 기존 자리·서로와 떨어진 곳
+  const g = H.g, m = H.nav.mask(0.25), cells = [], out = [];
+  for (let k = 1; k < g.nz - 1; k++) for (let i = 1; i < g.nx - 1; i++) {
+    let ok = true; for (let a = -1; a <= 1 && ok; a++) for (let b = -1; b <= 1; b++) if (g.flags[(k + a) * g.nx + i + b] !== 2) ok = false;
+    const x = g.x0 + (i + .5) * g.cell, z = g.z0 + (k + .5) * g.cell; if (ok && m[H.nav.cellAt(x, z)]) cells.push([x, z]);
+  }
+  while (out.length < g.heal.length * (MED_MAX - 1) && cells.length) { // 가장 먼 칸부터
+    let best = null, bd = 0; for (const c of cells) { let d = Infinity; for (const o of [...g.heal, ...out]) d = Math.min(d, Math.hypot(o[0] - c[0], o[1] - c[1])); if (d > bd) { bd = d; best = c; } }
+    if (!best || bd < 0.6) break; out.push(best);
+  }
+  return out;
+}
 function buildHouses(defs) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }); // 빌라 벽은 한 겹이라 안쪽에서도 보이게
   for (const d of Object.values(defs)) {
     for (const g of [d.hi, d.lo]) { g.computeVertexNormals(); g.computeBoundingSphere(); }
-    const j = d.grid; j.floor = Int16Array.from(j.floor); j.top = Int16Array.from(j.top); j.flags = Uint8Array.from(j.flags);
+    const j = d.grid; j.floor = Int16Array.from(j.floor); j.top = Int16Array.from(j.top); j.ceil = Int16Array.from(j.ceil); j.flags = Uint8Array.from(j.flags);
     j.shelves = placeShelves(j, SHELF.count[d === defs.villa ? 'villa' : 'apt']);
   }
   for (const H of HOUSES) {
@@ -720,10 +760,10 @@ function buildHouses(defs) {
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
   const medMat = new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.45 });
   const medGeo = new THREE.BoxGeometry(0.5, 0.32, 0.32);
-  for (const H of HOUSES) for (const [hx, hz] of H.g.heal) {
-    const wx = H.x + hx * H.c + hz * H.s, wz = H.z - hx * H.s + hz * H.c, y = groundAt(wx, wz) + 0.45;
-    const m = new THREE.Mesh(medGeo, medMat); m.position.set(wx, y, wz); scene.add(m);
-    medkits.push({ mesh: m, y, taken: false });
+  for (const H of HOUSES) for (const [n, [hx, hz]] of [...H.g.heal, ...extraMedSpots(H)].entries()) {
+    const [wx, wz] = toWorld(H, hx, hz), y = groundAt(wx, wz) + 0.45, extra = n >= H.g.heal.length;
+    const m = new THREE.Mesh(medGeo, medMat); m.position.set(wx, y, wz); m.visible = !extra; scene.add(m);
+    medkits.push({ mesh: m, y, taken: extra, extra });
   }
   // 선반: 앞면 +Z. 가운데 판(높이의 48%) 위에 샷건 탄약이 놓임
   const shelfMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
@@ -738,32 +778,38 @@ const shelves = [];
 function restockShelves() { // 웨이브마다 새로 뽑음
   for (const s of shelves) {
     const [a, b] = SHELF.shells;
-    s.n = Math.random() < SHELF.chance ? Math.max(1, Math.round((a + Math.floor(Math.random() * (b - a + 1))) * D().ammo)) : 0;
+    s.n = Math.random() < SHELF.chance ? ammoN(a + Math.floor(Math.random() * (b - a + 1))) : 0;
     s.mesh.visible = s.n > 0;
   }
 }
 // 탄약 줍기: 실제로 얻은 수 반환 (가득이면 0)
 function gainAmmo(gun, n) {
-  const A = G.ammo[gun], W = GUNS[gun], got = Math.min(n, W.max - A.res);
-  if (got <= 0) { if (!$('pickup').classList.contains('show')) pickupToast(`${W.name} 예비 탄약 가득 (최대 ${W.max})`); return 0; }
-  A.res += got; pickupToast(`+${got} ${W.name} 탄약${A.res >= W.max ? ` (최대 ${W.max})` : ''}`); sfx.pickup(); return got;
+  const A = G.ammo[gun], W = GUNS[gun], max = resMax(gun), got = Math.min(n, max - A.res);
+  if (got <= 0) { if (!$('pickup').classList.contains('show')) pickupToast(`${W.name} 예비 탄약 가득 (최대 ${max})`); return 0; }
+  A.res += got; pickupToast(`+${got} ${W.name} 탄약${A.res >= max ? ` (최대 ${max})` : ''}`); sfx.pickup(); return got;
 }
-function resetMedkits() { for (const k of medkits) { k.taken = false; k.mesh.visible = true; } }
+// 아이템 줍기: 몸에 직접 닿아야 함. 수평 TOUCH(m) 안 + 아이템 높이가 발밑~머리 사이 (뛰거나 날아서 위로 지나가면 안 주워짐)
+const TOUCH = 1.2;
+const touching = (x, y, z) => { const p = player.pos; return Math.hypot(x - p.x, z - p.z) < TOUCH && y > p.y - 0.2 && y < p.y + HEAD + 0.2; };
+function resetMedkits() { // 기본 자리부터 채우고, 배수가 1보다 크면 추가 자리까지 (같은 묶음 안에서는 무작위)
+  const base = medkits.filter(k => !k.extra).length, n = Math.round(base * (SBX()?.healMul ?? 1));
+  const order = medkits.map(k => [k, (k.extra ? 1 : 0) + Math.random()]).sort((a, b) => a[1] - b[1]);
+  order.forEach(([k], i) => { k.taken = i >= n; k.mesh.visible = !k.taken; });
+}
 function updateHouses(dt) {
-  const ind = indoorAt(player.pos.x, player.pos.z), cave = CAVE && Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z) < 40; G.indoor = !!ind;
+  const ind = underRoof(player.pos.x, player.pos.y, player.pos.z), cave = CAVE && Math.hypot(CAVE.cat.position.x - player.pos.x, CAVE.cat.position.z - player.pos.z) < 40; G.indoor = !!ind;
   houseLight.intensity += ((ind || cave ? 14 : 0) - houseLight.intensity) * Math.min(1, dt * 4);
   if (cave) houseLight.position.set(CAVE.lx, CAVE.y + 2.4, CAVE.lz); // 동굴 안 불빛
   else houseLight.position.set(player.pos.x, player.pos.y + 2.1, player.pos.z);
   if (windGain) windGain.gain.value += ((ind ? 0.025 : 0.08) - windGain.gain.value) * Math.min(1, dt * 3); // 집 안은 바람 소리 작게
-  for (const s of shelves) if (s.n > 0 && Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 1.5 && Math.abs(s.y - player.pos.y) < 1.5 && !wallBetween(s)) {
+  for (const s of shelves) if (s.n > 0 && touching(s.x, s.mesh.position.y, s.z) && !wallBetween(s)) {
     s.n -= gainAmmo('shotgun', s.n); s.mesh.visible = s.n > 0; // 다 못 담으면 남겨 둠
   }
   const max = pstat().hp, heal = SBX()?.healAmount ?? CFG.heal;
   for (const k of medkits) {
     if (k.taken) continue;
     k.mesh.rotation.y += dt * 1.5; k.mesh.position.y = k.y + Math.sin(G.time * 2.5) * 0.06;
-    const dx = k.mesh.position.x - player.pos.x, dz = k.mesh.position.z - player.pos.z;
-    if (dx * dx + dz * dz > 1.6 || Math.abs(k.y - player.pos.y) > 2) continue;
+    if (!touching(k.mesh.position.x, k.y, k.mesh.position.z)) continue;
     if (G.hp >= max) { if (!$('pickup').classList.contains('show')) pickupToast('체력 가득'); continue; }
     const got = Math.min(heal, max - G.hp); G.hp += got; k.taken = true; k.mesh.visible = false;
     pickupToast(`+${Math.round(got)} 체력`); sfx.click(1500, .3); sfx.click(2000, .2);
@@ -801,7 +847,8 @@ let G; // 게임 상태
 const player = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: true };
 const enemies = [], pickups = [];
 
-const D = () => DIFFICULTY[G?.diff || settings.difficulty];
+const D = () => DIFFICULTY[SBX()?.diff || G?.diff || settings.difficulty]; // 샌드박스는 자기 난이도를 따로 씀
+const cleave = () => SBX()?.cleave ?? !!D().cleave; // 카타나 다중 타격 (기사 카타나도 같이)
 // 샌드박스: G.sandbox면 settings.sandbox 값을 실시간으로 읽음 (게임 중 일시정지 → 샌드박스 조정으로 바로 바뀜)
 const SBX = () => (G?.sandbox ? settings.sandbox : null);
 function pstat() {
@@ -809,6 +856,10 @@ function pstat() {
   return s ? { hp: s.playerHP, sta: s.stamina, gun: s.gunDmg, kat: s.katanaDmg, speed: s.moveSpeed, jump: s.jump }
     : { hp: CFG.playerHP, sta: CFG.stamina, gun: CFG.dmg, kat: KATANA.dmg, speed: 1, jump: 1 };
 }
+// 탄약 배수: 난이도 × 샌드박스. 배수를 올리면 예비 탄약 한도도 같이 늘어남 (안 그러면 금방 가득 차서 소용없음)
+const sbAmmo = () => SBX()?.ammoMul ?? 1;
+const ammoN = (n, k = D().ammo) => { const m = k * sbAmmo(); return m > 0 ? Math.max(1, Math.round(n * m)) : 0; };
+const resMax = gun => Math.round(GUNS[gun].max * Math.max(1, sbAmmo()));
 const totalWaves = () => (SBX() ? Math.round(SBX().waves) : CFG.waves);
 function bossCfg(kind) {
   const s = SBX();
@@ -828,12 +879,13 @@ function newGame(sandbox = false) {
   G = {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
-    ammo: Object.fromEntries(Object.entries(GUNS).map(([k, g]) => [k, { mag: g.mag, res: Math.min(g.max, Math.round(g.start * DIFFICULTY[settings.difficulty].ammo)) }])), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
+    ammo: Object.fromEntries(Object.entries(GUNS).map(([k, g]) => [k, { mag: g.mag, res: 0 }])), reloading: 0, fireCd: 0, ads: 0, diff: settings.difficulty,
     weapon: 'gun', switchT: 0, swingT: -1, swingHit: false,
     kills: 0, heads: 0, shots: 0, hits: 0, score: 0, time: 0,
     recoil: 0, shake: 0, hurtFlash: 0, beatCd: 0, bob: 0, paused: false, over: false, sandbox, bossLeft: 0, shockGap: 0, ally: null, talk: null, slide: 0, slideCd: 0, slideX: 0, slideZ: 0, slideAmt: 0,
   };
   G.hp = pstat().hp; G.sta = pstat().sta;
+  for (const k in GUNS) G.ammo[k].res = Math.min(resMax(k), ammoN(GUNS[k].start));
   if (sandbox) G.wave = Math.min(Math.round(settings.sandbox.startWave), totalWaves()) - 1;
   player.pos.set(0, heightAt(0, 0), 0); player.vel.set(0, 0, 0); player.yaw = 0; player.pitch = 0;
   nextWave();
@@ -1038,11 +1090,11 @@ function killEnemy(e, head) {
   // 드롭
   const r = Math.random();
   // 체력 회복 아이템은 없음. 탄창만 떨어짐
-  if (e.boss) { dropPickup(e.mesh.position, 'ammo', 60); dropPickup(e.mesh.position.clone().add(new THREE.Vector3(1.5, 0, 0)), 'ammo', 60); }
-  else if (r < GUNS.gun.drop) dropPickup(e.mesh.position, 'ammo', Math.round((15 + G.wave * 3) * D().ammo));
+  if (e.boss) { dropPickup(e.mesh.position, 'ammo', ammoN(60, 1)); dropPickup(e.mesh.position.clone().add(new THREE.Vector3(1.5, 0, 0)), 'ammo', ammoN(60, 1)); }
+  else if (r < GUNS.gun.drop) dropPickup(e.mesh.position, 'ammo', ammoN(15 + G.wave * 3));
   // 샷건 탄약은 따로 뽑음: AK 탄창보다 확률도 양도 적음
   const side = e.mesh.position.clone().add(new THREE.Vector3(-0.8, 0, 0));
-  if (e.boss) dropPickup(side, 'shell', GUNS.shotgun.dropBoss); else if (Math.random() < GUNS.shotgun.drop) dropPickup(side, 'shell', Math.max(1, Math.round((GUNS.shotgun.dropN[0] + Math.floor(Math.random() * (GUNS.shotgun.dropN[1] - GUNS.shotgun.dropN[0] + 1))) * D().ammo)));
+  if (e.boss) dropPickup(side, 'shell', ammoN(GUNS.shotgun.dropBoss, 1)); else if (Math.random() < GUNS.shotgun.drop) dropPickup(side, 'shell', ammoN(GUNS.shotgun.dropN[0] + Math.floor(Math.random() * (GUNS.shotgun.dropN[1] - GUNS.shotgun.dropN[0] + 1))));
 }
 
 // 탄창 픽업: 반투명 탄창 모델, 어두운 숲에서도 보이게 은은히 빛남
@@ -1050,6 +1102,7 @@ let magGeo = new THREE.BoxGeometry(0.2, 0.55, 0.1);
 const magMat = new THREE.MeshStandardMaterial({ color: 0xffc860, emissive: 0x7a4a08, emissiveIntensity: 1.2, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.78, depthWrite: false });
 const shellMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x20307a, emissiveIntensity: 0.9 }); // 샷건 탄약: 푸르게 빛남
 function dropPickup(pos, type, amount) {
+  if (amount <= 0) return;
   const mesh = type === 'shell' ? new THREE.Mesh(shellGeo, shellMat) : new THREE.Mesh(magGeo, magMat);
   mesh.scale.setScalar(type === 'shell' ? 0.4 : 0.32); mesh.rotation.z = 0.25;
   mesh.position.set(pos.x, groundAt(pos.x, pos.z) + 0.6, pos.z);
@@ -1266,18 +1319,21 @@ function updatePlayer(dt) {
   if (sb?.infStamina) { G.sta = ps.sta; G.exhausted = false; }
 
   if (flying) {
-    // 날기: 보는 방향(위아래 포함)으로 이동, 점프 = 위, Ctrl·C / 패드 B / 하강 버튼 = 아래. 중력·나무 충돌 없음
+    // 날기: 보는 방향(위아래 포함)으로 이동, 점프 = 위, Ctrl·C / 패드 B / 하강 버튼 = 아래. 중력·나무 충돌 없음, 집은 통과 못 함
     const fsp = sb.flySpeed * (input.sprint ? 2 : 1), cp = Math.cos(player.pitch);
     const look = new THREE.Vector3(-Math.sin(player.yaw) * cp, Math.sin(player.pitch), -Math.cos(player.yaw) * cp);
     const w3 = look.multiplyScalar(input.moveY).addScaledVector(right, input.moveX);
     w3.y += (input.jumpHeld ? 1 : 0) - (input.descend ? 1 : 0);
     if (w3.lengthSq() > 1) w3.normalize();
     player.vel.lerp(w3.multiplyScalar(fsp), Math.min(1, dt * 6));
-    player.pos.addScaledVector(player.vel, dt);
+    const fx = player.pos.x, fz = player.pos.z, fy = player.pos.y;
+    player.pos.y = resolveY(fx, fz, fy, fy + player.vel.y * dt).y;
+    player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
     const rr = Math.hypot(player.pos.x, player.pos.z);
     if (rr > CFG.arenaR) { player.pos.x *= CFG.arenaR / rr; player.pos.z *= CFG.arenaR / rr; }
-    const fh = groundAt(player.pos.x, player.pos.z);
-    player.pos.y = Math.min(fh + 300, Math.max(fh, player.pos.y));
+    slideWalls(fx, fz, player.pos.y);
+    const f = resolveY(player.pos.x, player.pos.z, player.pos.y, player.pos.y), fh = f.lo;
+    player.pos.y = Math.min(fh + 300, f.y);
     player.onGround = player.pos.y - fh < 0.05;
   } else {
   let speed = (sprinting ? CFG.sprint : CFG.walk) * Math.min(1, wish.length()) * ps.speed;
@@ -1304,7 +1360,10 @@ function updatePlayer(dt) {
   const horiz = Math.hypot(player.vel.x, player.vel.z) * dt;
   if (player.onGround && horiz > 0 && rise / horiz > 1.4) { player.vel.x *= 0.2; player.vel.z *= 0.2; }
   const px0 = player.pos.x, pz0 = player.pos.z;
-  player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt; player.pos.y += player.vel.y * dt;
+  // 천장에 닿으면 멈춤. 남은 상승 속도는 평소 점프만큼만 남겨 실내에서도 파동을 피할 체공 시간이 나옴
+  const up = resolveY(px0, pz0, player.pos.y, player.pos.y + player.vel.y * dt);
+  if (up.hit) player.vel.y = Math.min(player.vel.y, CFG.jumpV);
+  player.pos.y = up.y; player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
 
   // 나무·바위 충돌
   const gx = Math.floor(player.pos.x / 8), gz = Math.floor(player.pos.z / 8);
@@ -1319,15 +1378,10 @@ function updatePlayer(dt) {
   // 경계
   const r = Math.hypot(player.pos.x, player.pos.z);
   if (r > CFG.arenaR) { player.pos.x *= CFG.arenaR / r; player.pos.z *= CFG.arenaR / r; }
-  // 집 벽: 막히면 축별로 미끄러짐 (이미 벽 속이면 빠져나올 수 있게 검사 안 함)
-  const feet = player.pos.y;
-  if (!bodyBlocked(px0, pz0, feet) && pathBlocked(px0, pz0, player.pos.x, player.pos.z, feet)) {
-    if (!pathBlocked(px0, pz0, player.pos.x, pz0, feet)) { player.pos.z = pz0; player.vel.z = 0; }
-    else if (!pathBlocked(px0, pz0, px0, player.pos.z, feet)) { player.pos.x = px0; player.vel.x = 0; }
-    else { player.pos.x = px0; player.pos.z = pz0; player.vel.x = player.vel.z = 0; }
-  }
+  slideWalls(px0, pz0, player.pos.y);
 
-  const gh = groundAt(player.pos.x, player.pos.z);
+  const land = resolveY(player.pos.x, player.pos.z, player.pos.y, player.pos.y), gh = land.lo;
+  player.pos.y = land.y;
   if (player.pos.y <= gh) { player.pos.y = gh; player.vel.y = 0; player.onGround = true; }
   else if (player.pos.y - gh > 0.3) player.onGround = false;
   else if (player.vel.y <= 0) { player.pos.y = gh; player.onGround = true; }
@@ -1393,8 +1447,10 @@ function poseKatana(sprinting) {
   } else if (sprinting) { rx = 0.3; rz = 0.9; }
   katanaSwing.rotation.set(rx, 0, rz); katanaSwing.position.x = px;
 }
-function switchWeapon(to) {
-  if (to === G.weapon || G.switchT > 0) return;
+const owned = k => G.ally?.weapon !== k; // 기사에게 준 무기는 기사만 씀 (다른 무기로 바꿔 주면 돌아옴)
+function switchWeapon(to, force) {
+  if (!owned(to)) { pickupToast(`${WEAPON_NAME[to]}${to === 'katana' ? '는' : '은'} 기사가 쓰는 중`); return; }
+  if (to === G.weapon || (G.switchT > 0 && !force)) return;
   G.weapon = to; G.switchT = SWITCH_T; G.swingT = -1; G.fireCd = 0; G.reloading = 0; G.ads = 0;
   sfx.click(to === 'katana' ? 2400 : 900, .2);
 }
@@ -1417,7 +1473,7 @@ function meleeHit() {
     if (score < bestScore) { bestScore = score; best = e; }
   }
   if (!best) return;
-  const targets = D().cleave ? inArc : [best], dmg = pstat().kat * (targets.length > 1 ? KATANA.multi : 1);
+  const targets = cleave() ? inArc : [best], dmg = pstat().kat * (targets.length > 1 ? KATANA.multi : 1);
   for (const e of targets) {
     hitCenter(e, e.hb[1], _mt);
     e.hp -= dmg; e.flash = 0.12;
@@ -1442,7 +1498,7 @@ function updateMelee(dt) {
 }
 
 function updateWeapon(dt) {
-  if (input.weapon) switchWeapon(WEAPONS[(WEAPONS.indexOf(G.weapon) + 1) % WEAPONS.length]);
+  if (input.weapon) { const w = WEAPONS.filter(k => owned(k) || k === G.weapon); switchWeapon(w[(w.indexOf(G.weapon) + 1) % w.length]); }
   if (input.pick) switchWeapon(WEAPONS[input.pick - 1]);
   if (G.switchT > 0) G.switchT = Math.max(0, G.switchT - dt);
   if (G.weapon === 'katana') {
@@ -1653,7 +1709,7 @@ function updateAlly(dt) {
   if (knight.update(dt, a.speed, pitch)) { // 칼이 닿는 순간: 쉬움·보통은 앞쪽 모두, 어려움·악몽은 한 마리
     const fx = Math.sin(a.mesh.rotation.y), fz = Math.cos(a.mesh.rotation.y);
     const inArc = enemies.filter(e => { const ex = e.mesh.position.x - m.x, ez = e.mesh.position.z - m.z, d = Math.hypot(ex, ez) || 1; return !e.dying && d < 2.2 + e.scale * 0.5 && (ex * fx + ez * fz) / d > 0.5 && allyCanWalk(a, e.mesh.position); });
-    const hits = D().cleave ? inArc : inArc.filter(e => e === a.target).slice(0, 1);
+    const hits = cleave() ? inArc : inArc.filter(e => e === a.target).slice(0, 1);
     for (const e of hits) { e.stun = e.boss ? 0.1 : 0.35; e.backoff = e.boss ? 0.5 : 4; burst(hitCenter(e, e.hb[1], _at), 0x881111, 8, 4); hurtByAlly(e, W.dmg * (hits.length > 1 ? KATANA.multi : 1)); }
     if (hits.length) sfx.slash(m);
   }
@@ -1727,7 +1783,7 @@ function startTalk() {
 function renderTalk(voice) {
   const t = G.talk, [who, text] = t.lines[t.i], last = t.gift && t.i === t.lines.length - 1;
   $('dlg-name').textContent = who; $('dlg-name').classList.toggle('me', who === '나'); $('dlg-text').textContent = text;
-  $('dlg-choices').innerHTML = last ? GIFTS.map((g, i) => `<button data-gift="${i}" class="${i === t.sel ? 'sel' : ''}"><i>${i + 1}</i><b>${g[1]}</b><small>${g[2]}</small></button>`).join('') : '';
+  $('dlg-choices').innerHTML = last ? GIFTS.map((g, i) => `<button data-gift="${i}" class="${i === t.sel ? 'sel' : ''}"><i>${i + 1}</i><b>${g[1]}</b><small>${owned(g[0]) ? g[2] : '기사가 쓰는 중 · 그대로 두기'}</small></button>`).join('') : '';
   $('dlg-hint').textContent = last ? (input.device === 'touch' ? '줄 무기를 누르세요' : input.device === 'pad' ? '↑↓ 고르기 · A 주기' : '숫자 1~3으로 주기') : input.device === 'touch' ? '눌러서 계속' : input.device === 'pad' ? 'A 계속' : `${keyName(settings.kb.talk)} / 클릭으로 계속`;
   if (who === '고양이') sfx.meow(CAVE.cat.position, 1);
   if (voice && who === '기사') speak(text, { rate: 0.8, pitch: 0.3 });
@@ -1737,10 +1793,11 @@ function advanceTalk(gift) {
   if (t.i < t.lines.length - 1) { t.i++; t.wait = 0.25; renderTalk(true); return; }
   if (!t.gift) { G.talk = null; showDialog(false); endGame(true); return; } // 고양이와의 대화가 끝나면 엔딩
   if (gift === undefined) return;
-  const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift];
+  const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift], back = a.weapon !== k && a.weapon;
   a.joined = true; a.weapon = k; a.cd = 0.5; knight.setWeapon(k);
+  if (!owned(G.weapon)) switchWeapon(back || WEAPONS.find(owned), true); // 들고 있던 걸 줬으면 돌려받은 무기나 남은 무기로
   G.talk = null; showDialog(false); clearInput(); inputGrace = 0.3; sfx.pickup();
-  pickupToast(first ? `기사가 ${name}${k === 'katana' ? '를' : '을'} 들고 합류했다` : `기사에게 ${name}${k === 'katana' ? '를' : '을'} 줬다`);
+  pickupToast(first ? `기사가 ${name}${k === 'katana' ? '를' : '을'} 들고 합류했다` : back ? `기사에게 ${name}${k === 'katana' ? '를' : '을'} 주고 ${WEAPON_NAME[back]}${back === 'katana' ? '를' : '을'} 돌려받았다` : `기사가 ${name}${k === 'katana' ? '를' : '을'} 계속 쓴다`);
   if (first) speak('네 뒤는 내가 맡지', { rate: 0.8, pitch: 0.3 });
 }
 function updateTalk(dt, pad) {
@@ -1803,9 +1860,9 @@ function updatePickups(dt) {
     const p = pickups[i]; p.life -= dt;
     p.mesh.rotation.y += dt * 2; p.mesh.position.y = groundAt(p.mesh.position.x, p.mesh.position.z) + 0.6 + Math.sin(G.time * 3 + i) * 0.1;
     p.mesh.visible = p.life > 6 || Math.sin(G.time * 20) > 0;
-    const d = Math.hypot(p.mesh.position.x - player.pos.x, p.mesh.position.z - player.pos.z);
+    const q = p.mesh.position;
     // 예비 탄약이 최대면 줍지 않고, 일부만 담으면 나머지는 바닥에 남겨둠
-    if (d < 1.8 && p.life > 0) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
+    if (p.life > 0 && touching(q.x, groundAt(q.x, q.z) + 0.6, q.z)) p.amount -= gainAmmo(p.type === 'shell' ? 'shotgun' : 'gun', p.amount);
     if (p.amount <= 0 || p.life <= 0) { scene.remove(p.mesh); pickups.splice(i, 1); }
   }
 }
@@ -1817,12 +1874,12 @@ function updateWaves(dt) {
   } else if (G.state === 'fight') {
     if (G.toSpawn <= 0 && enemies.length === 0) {
       if (G.wave >= totalWaves()) { startFind(); return; }
-      const ammo = Math.round((50 + G.wave * 6) * D().ammo);
-      G.ammo.gun.res = Math.min(GUNS.gun.max, G.ammo.gun.res + ammo);
+      const ammo = ammoN(50 + G.wave * 6), got = ammo ? `<br><small>+${ammo} AK-47 탄약</small>` : '';
+      G.ammo.gun.res = Math.max(G.ammo.gun.res, Math.min(resMax('gun'), G.ammo.gun.res + ammo));
       G.score += 250 * G.wave;
-      banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} AK-47 탄약</small>`, 2.5);
+      banner(`WAVE ${G.wave} 클리어${got}`, 2.5);
       const came = G.wave >= ALLY.wave && !G.ally && spawnAlly();
-      if (came) banner(`WAVE ${G.wave} 클리어<br><small>+${ammo} AK-47 탄약</small><br><small>어느 집에 낯선 기사가 나타났다 · 지도의 초록 점</small>`, 2.6);
+      if (came) banner(`WAVE ${G.wave} 클리어${got}<br><small>어느 집에 낯선 기사가 나타났다 · 지도의 초록 점</small>`, 2.6);
       speak(`웨이브 ${G.wave} 클리어${came ? '. 어느 집에, 낯선 기사가 나타났다' : ''}`);
       setTimeout(() => { if (!G.over && G.state === 'cleared') nextWave(); }, 2600);
       G.state = 'cleared';
@@ -1898,6 +1955,9 @@ function updateHUD(dt) {
   ui.slotGun.classList.toggle('sel', G.weapon === 'gun'); ui.slotSg.classList.toggle('sel', G.weapon === 'shotgun'); ui.slotKat.classList.toggle('sel', melee);
   ui.slotAmmo.textContent = `${ak.mag} / ${ak.res}`; ui.slotAmmo.classList.toggle('low', ak.mag <= GUNS.gun.low);
   ui.slotSgAmmo.textContent = `${sg.mag} / ${sg.res}`; ui.slotSgAmmo.classList.toggle('low', sg.mag <= GUNS.shotgun.low);
+  for (const [k, el] of [['gun', ui.slotGun], ['katana', ui.slotKat], ['shotgun', ui.slotSg]]) el.classList.toggle('given', !owned(k));
+  if (!owned('gun')) ui.slotAmmo.textContent = '기사가 사용 중'; if (!owned('shotgun')) ui.slotSgAmmo.textContent = '기사가 사용 중';
+  $('slot-katam').textContent = owned('katana') ? '근접' : '기사가 사용 중';
   const kb = input.device === 'kb', pad = input.device === 'pad';
   ui.keyGun.textContent = kb ? '1' : pad ? 'Y' : ''; ui.keyKat.textContent = kb ? '2' : pad ? 'Y' : ''; ui.keySg.textContent = kb ? '3' : pad ? 'Y' : '';
   ui.slotState.textContent = G.switchT > 0 ? '교체 중…' : `들고 있음: ${WEAPON_NAME[G.weapon]}`;
@@ -2010,4 +2070,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };

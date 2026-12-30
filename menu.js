@@ -114,6 +114,7 @@ const sb = (k, label, min, max, step, f = X, sub) => ({ range: 'sb.' + k, label,
 const sbc = (k, label, sub) => ({ choice: 'sb.' + k, label, sub, opts: yn });
 const SB_TABS = [
   { id: 'sbwave', label: '웨이브', rows: () => [
+    { choice: 'sb.diff', label: '난이도', sub: '귀신 체력·속도·공격력(다음 웨이브부터), 탄약, 스태미나 회복 · 일반 게임 난이도와 따로', opts: Object.entries(DIFFICULTY).map(([k, d]) => [k, d.label]) },
     sb('waves', '총 웨이브 수', 1, 60, 1, N),
     sb('startWave', '시작 웨이브', 1, 60, 1, N, '총 웨이브 수보다 크면 마지막 웨이브부터'),
     sb('breakTime', '웨이브 사이 쉬는 시간', 0, 30, 1, v => `${Math.round(v)}초`),
@@ -122,7 +123,7 @@ const SB_TABS = [
     sb('bossCount', '보스 웨이브당 보스 수', 1, 10, 1, v => `${Math.round(v)}마리`),
   ] },
   { id: 'sbmob', label: '일반 귀신', rows: () => [
-    { note: '× 배율은 일반 게임(선택한 난이도)의 웨이브별 값 대비입니다. 새로 나오는 귀신부터 적용됩니다.' },
+    { note: '× 배율은 웨이브 탭에서 고른 난이도의 웨이브별 값 대비입니다. 새로 나오는 귀신부터 적용됩니다.' },
     sb('count', '마릿수', 0.2, 10, 0.1),
     sb('hp', '체력', 0.1, 30, 0.1),
     sb('dmg', '공격력', 0, 20, 0.1),
@@ -148,13 +149,16 @@ const SB_TABS = [
     sbc('fly', '날기', '점프 키 = 위로, Ctrl·C / 패드 B / 하강 버튼 = 아래로, 보는 방향으로 이동 · PC 단축키 F'),
     sb('flySpeed', '날기 속도', 3, 80, 1, v => `${Math.round(v)} m/s`, '달리기 키를 누르면 2배'),
     sbc('infAmmo', '무한 탄약'),
+    sb('ammoMul', '탄약 배수', 0, 10, 0.1, X, '시작 탄약(새 게임부터) · 드롭 · 웨이브 보상 · 선반. ×1보다 크면 예비탄 한도도 같이 늘어남'),
     sbc('infStamina', '무한 스태미나'),
     sb('playerHP', '최대 체력', 10, 5000, 10, N),
     sb('stamina', '최대 스태미나', 20, 1000, 10, N),
     sb('gunDmg', '총 데미지 (한 발)', 1, 2000, 1, N, 'AK-47 기준 · 샷건은 2.5배 · 머리는 2.5배'),
     sb('katanaDmg', '카타나 데미지', 1, 5000, 1, N),
+    sbc('cleave', '카타나 다중 타격', '켜면 앞쪽 귀신을 모두, 끄면 한 마리만 벰 · 난이도와 상관없음 · 기사 카타나에도 적용'),
     sb('moveSpeed', '이동 속도', 0.3, 5, 0.05),
     sb('jump', '점프 높이', 0.3, 10, 0.1),
+    sb('healMul', '구급상자 개수 배수', 0, 5, 0.1, X, '집 안에 나오는 구급상자 수 (×1 = 12개) · 다음 웨이브부터 적용'),
     sb('healAmount', '구급상자 회복량', 0, 1000, 5, N, '집 안 구급상자 하나당'),
   ] },
 ];
