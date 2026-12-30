@@ -126,7 +126,7 @@ button { font-family: inherit; }
 #ammo b.low { color: #f44; }
 #reloadtip { font-size: 16px; color: #fc3; min-height: 20px; }
 #score { position: absolute; top: 20px; right: 30px; font-size: 22px; text-shadow: 0 0 6px #000; color: #ddd; }
-#compass { position: absolute; top: 20px; left: 30px; font-size: 14px; color: #aaa; text-shadow: 0 0 6px #000; }
+#minimap { position: absolute; top: 22px; left: 24px; width: 160px; height: 160px; border-radius: 50%; }
 #vignette { position: absolute; inset: 0; opacity: 0;
   background: radial-gradient(ellipse at center, transparent 45%, rgba(170,0,0,.85) 100%); }
 #fps { position: fixed; left: 8px; top: 4px; z-index: 20; font: 12px monospace; color: #6f6; pointer-events: none; }
@@ -163,7 +163,7 @@ button { font-family: inherit; }
   #bars { left: 16px; bottom: auto; top: 54px; width: 200px; }
   #ammo { right: auto; left: 16px; top: 112px; bottom: auto; text-align: left; }
   #ammo b { font-size: 30px; } #ammo span, #ammo em { font-size: 18px; }
-  #compass { display: none; }
+  #minimap { top: 114px; left: 16px; width: 84px; height: 84px; }
   #wave { font-size: 20px; } #enemies { font-size: 13px; }
   #topbar { top: 56px; }
   #banner { font-size: 28px; } #banner small { font-size: 15px; }

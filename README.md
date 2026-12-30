@@ -33,8 +33,8 @@ python3 -m http.server 8000
 메뉴는 컨트롤러(↑↓←→, A, B, LB/RB)와 방향키로도 조작 가능.
 
 ## 집
-- 맵에 집 5채 (빌라 3, 아파트 2). 시작 지점에서 약 60~150m 떨어진 곳에 둘레로 흩어져 있고, 자리는 가장 평평한 곳을 골라 터를 평평하게 다듬음. 정문이 맵 중앙을 봄. 왼쪽 위에 가장 가까운 집까지 거리 표시
-- 문으로 드나듦: 벽은 플레이어와 총알을 막음. 귀신은 벽을 통과함 (집이 안전지대는 아님)
+- 맵에 집 5채 (빌라 3, 아파트 2). 시작 지점에서 약 60~150m 떨어진 곳에 둘레로 흩어져 있고, 자리는 가장 평평한 곳을 골라 터를 평평하게 다듬음. 정문이 맵 중앙을 봄. 왼쪽 위 원형 미니맵(반경 90m, 보는 방향이 위)에 집 평면도 · 귀신(빨강) · 보스(보라) · 탄창(노랑) 표시, 범위 밖이면 테두리에 흐리게
+- 문으로 드나듦: 벽은 플레이어 · 총알 · 귀신을 모두 막음. 귀신은 `nav.js` 길찾기로 문을 찾아 들어오고, 벽 너머로는 때리지 못하며, 벽 속이나 집 안으로 순간이동하지 않음. 보스는 몸이 커서 집에 못 들어오고 밖에서 기다림
 - 빌라는 정문(넓은 계단)과 옆문 2곳, 아파트는 출입구 여러 곳. 집 안에 들어가면 '집 안' 표시, 따뜻한 불빛, 바람 소리 작아짐
 - 구급상자: 빌라 2개, 아파트 3개 (모두 13개)
 - 모델: `models/house_villa(.glb|_lo.glb|.json)`, `models/house_apt(...)`. Meshy 원본(`models/source/house_*.glb`, 색 없음)을 `tools/simplify.mjs`로 줄인 뒤 `tools/bake_house.py`로 미터 단위 변환, 문 뚫기(빌라), 재질별 색+AO, 아파트 지붕 생성, 벽·바닥·실내 격자(json) 생성
@@ -52,7 +52,7 @@ python3 -m http.server 8000
 - 체력 100, 회복은 집 안 구급상자로만 (하나당 +35, 웨이브가 바뀌면 다시 채워짐). 스태미나 100 (달리기·점프 소모, 0 되면 25까지 회복 전 탈진). 스태미나 0→100 회복: 쉬움 4.6초 · 보통 5.6초 · 어려움 7.9초 · 악몽 12.3초 (+회복 시작 대기 0.6/0.8/1.2/1.8초)
 - 탄창 30발, 예비탄 시작 150 / 최대 300 (가득 차면 탄창을 줍지 않고 바닥에 남김). 탄약은 귀신이 떨어뜨리는 반투명 탄창(`models/magazine.glb`)과 웨이브 클리어 보상으로만 보충
 - 웨이브 n: 귀신 `5+2n`마리, 체력 `50+22(n-1)`, 속도 `3.4+0.34(n-1)` (18웨이브: 424 HP, 9.2 m/s — 플레이어 전력질주 9.5). 30~55m에서 등장, 멀면 최대 1.9배로 몰려오고 40m 밖이면 순간이동
-- 보스: 할로우 매트론(`models/matron_hi|lo.glb`). 6·12 웨이브 중간보스는 일반 귀신의 2배 크기(체력 8배, 공격력 2.2배), 18 웨이브 최종보스는 중간보스의 2.5배 크기(일반의 5배, 키 약 10m, 체력 12배, 공격력 2.8배). 보스는 순간이동 안 함, 가슴의 눈이 빛남. 수치는 `CFG.bossMid` / `CFG.bossFinal`
+- 보스: 할로우 매트론(`models/matron_hi|lo.glb`). 6·12 웨이브 중간보스는 일반 귀신의 2배 크기(체력 8배, 공격력 2.2배), 18 웨이브 최종보스는 중간보스의 2.5배 크기(일반의 5배, 키 약 10m, 체력 12배, 공격력 2.8배). 속도는 같은 웨이브 일반 귀신의 0.95배 / 0.8배. 보스는 순간이동 안 함, 가슴의 눈이 빛남. 수치는 `CFG.bossMid` / `CFG.bossFinal`
 - 7웨이브부터 귀신이 순간이동
 - 머리 2.5배 데미지
 - 카타나(`models/katana.glb`): 근접 베기 50 데미지, 단일 타격(조준 방향에 가장 가까운 한 마리), 사거리 약 3.6m (귀신 공격 거리 약 1.8m의 두 배), 맞은 귀신은 뒤로 밀려남. 한 번에 스태미나 10 (부족하면 느리게 벰), 탄약 소모 없음
@@ -67,7 +67,7 @@ python3 -m http.server 8000
 - `models/momo.glb` 원본, `models/momo_lod.glb` 게임용 경량 버전 (`tools/decimate.py`로 생성: 받침대 제거, 30만→8만 폴리)
 - `models/momo_low.glb` 그래픽 낮음/중간용 초경량 버전 (1.7만 폴리)
 - `models/matron_hi.glb` (9만 폴리) / `matron_lo.glb` (2만 폴리) 보스. Meshy 원본(284만 폴리, 텍스처 없음)을 줄인 뒤 `tools/bake_matron.py`로 참고 이미지(`models/source/matron_ref.png`)를 정면 투영해 정점 색을 구움 (정면에서 가려진 뒷면은 어둡게). 재생성: `python3 tools/decimate.py <원본> mid.glb 0.004 --keep-base` → `node tools/simplify.mjs mid.glb hi.glb 90000 0.0001` → `python3 tools/bake_matron.py hi.glb models/source/matron_ref.png models/matron_hi.glb` (numpy, pillow, scipy 필요)
-- `settings.js` 설정·저장, `input.js` 키보드/마우스·게임패드·터치 통합 입력, `menu.js` 메뉴·설정 UI, `music.js` 배경음악·자막 음성
+- `settings.js` 설정·저장, `input.js` 키보드/마우스·게임패드·터치 통합 입력, `menu.js` 메뉴·설정 UI, `nav.js` 귀신 길찾기, `music.js` 배경음악·자막 음성
 - `models/pines_hi|lo.glb` 소나무 군락 (원본 108만 → 5천 / 1.4천 폴리), `models/mossy_hi|lo.glb` 바닥 이끼 바위 (47만 → 3천 / 570), `models/sentinels_hi|lo.glb` 산 바위 첨탑 (20만 → 3천 / 780). 가까우면 hi, 멀면 lo, 안개 너머는 그리지 않음
 - `models/source/` 원본 GLB. 재생성: `python3 tools/decimate.py <원본> <중간> <cell> --keep-base` 후 `node tools/simplify.mjs <중간> <출력> <삼각형 수> 0.0001` (meshoptimizer 필요)
 - `vendor/` three.js r170
