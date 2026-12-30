@@ -188,10 +188,18 @@ if kind == 'apt':
     top[roofm] = np.maximum(top[roofm], wallTop + 0.22)
     print('roof boxes', len(RI) // 12, 'wallTop', round(wallTop, 2))
 
+def ceil_grid(P, I, top, floor, x0, z0):
+    """칸마다 지붕 밑면 높이 (없으면 -1). 문틀이 낮아도 서서 지나가고 조금 뛸 수 있게 바닥 + 2.15m 이상"""
+    p, _ = samples(P, I, 0.05); p = p[p[:, 1] > 1.95]; lo = np.full(top.shape, 99.0)
+    np.minimum.at(lo, (((p[:, 2] - z0) / CELL).astype(int), ((p[:, 0] - x0) / CELL).astype(int)), p[:, 1])
+    lo = np.where(lo > 90, top - 0.22, lo)  # 큰 판 가운데라 샘플이 빠진 칸 = 아파트 지붕 슬래브(두께 0.22)
+    return np.where(top > 2, np.minimum(np.maximum(lo, np.maximum(floor, 0) + 2.15), top), -1)
+ceil = ceil_grid(P, I, top, floor, x0, z0)
 save(out_glb, P, I, np.clip(Cc, 0, 1) ** 2.2)
 flags = wall.astype(np.uint8) | (inside.astype(np.uint8) << 1)
 json.dump({'cell': CELL, 'nx': nx, 'nz': nz, 'x0': round(float(x0), 3), 'z0': round(float(z0), 3), 'h': round(float(H), 2),
            'floor': np.round(floor * 100).astype(int).ravel().tolist(), 'top': np.round(top * 100).astype(int).ravel().tolist(),
+           'ceil': np.round(ceil * 100).astype(int).ravel().tolist(),
            'flags': flags.ravel().tolist(), 'heal': heal}, open(out_json, 'w'), separators=(',', ':'))
 print(out_glb, os.path.getsize(out_glb) // 1024, 'KB', out_json, os.path.getsize(out_json) // 1024, 'KB')
 if dbg:
