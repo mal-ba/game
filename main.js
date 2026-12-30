@@ -171,6 +171,7 @@ function bodyRadius(scale, boss) {
 }
 function spotFree(x, z, R) { // 등장·순간이동 자리: 벽에 안 겹치고 집 안도 아닌 곳
   if (Math.hypot(x, z) > CFG.arenaR || indoorAt(x, z)) return false;
+  if (propsNear(x, z, R + 0.5).some(t => Math.hypot(t.x - x, t.z - z) < t.r + propRadius(R))) return false;
   const H = navHouse(x, z); return !H || H.nav.free(H.nav.mask(R), ...toLocal(H, x, z));
 }
 // 플레이어까지 비용장 (플레이어가 움직였을 때만, 최대 초당 4번 다시 계산)
@@ -195,10 +196,62 @@ function steer(e) {
   const [wx, wz] = toWorld(H, t[0], t[1]), tx = wx - m.x, tz = wz - m.z, td = Math.hypot(tx, tz) || 1;
   return { x: tx / td, z: tz / td, direct: false, hold: false };
 }
+// ── 나무·바위: 원기둥 충돌체를 돌아서 감 ──
+// 보스는 몸집 그대로면 숲을 못 지나가서 몸통 폭만 씀 (팔과 나뭇잎은 겹칠 수 있음)
+const propRadius = R => R <= 0.3 ? 0.35 : Math.min(1.5, R * 0.5);
+function propsNear(x, z, pad) { // 주변 충돌체 목록
+  const out = [];
+  for (let gx = Math.floor((x - pad) / GRID); gx <= Math.floor((x + pad) / GRID); gx++)
+    for (let gz = Math.floor((z - pad) / GRID); gz <= Math.floor((z + pad) / GRID); gz++) {
+      const l = treeGrid.get(`${gx},${gz}`); if (l) for (const t of l) if (isColliderActive(t) && !out.includes(t)) out.push(t);
+    }
+  return out;
+}
+const AVOID = 3; // 이만큼 앞을 내다봄 (m)
+function dirFree(e, dx, dz, L) { // 이 방향으로 L 만큼 나무·바위·집 벽에 안 막히는지
+  const m = e.mesh.position, pr = propRadius(e.R);
+  for (const t of e.props) {
+    const ox = t.x - m.x, oz = t.z - m.z, a = ox * dx + oz * dz; if (a <= 0) continue; // 멀어지는 방향
+    const k = Math.min(a, L), rr = t.r + pr - 0.04;
+    if ((ox - dx * k) ** 2 + (oz - dz * k) ** 2 < rr * rr) return false;
+  }
+  const H = navHouse(m.x, m.z); if (!H) return true;
+  return H.nav.lineFree(H.nav.mask(e.R), ...toLocal(H, m.x, m.z), ...toLocal(H, m.x + dx * Math.min(1, L), m.z + dz * Math.min(1, L)));
+}
+// 가려는 방향이 막히면 한쪽을 골라 계속 그쪽으로 돌아감 (좌우로 왔다 갔다 하지 않게)
+function avoidProps(e, st, dist, dt) {
+  const m = e.mesh.position; e.props = propsNear(m.x, m.z, AVOID + 2);
+  if (st.hold || !e.props.length) { e.side = 0; return st; }
+  const L = Math.min(AVOID, dist);
+  if (dirFree(e, st.x, st.z, L)) { e.sideT -= dt; if (e.sideT <= 0) e.side = 0; return st; }
+  const turn = (s) => {
+    for (let k = 1; k <= 11; k++) {
+      const a = s * k * Math.PI / 12, c = Math.cos(a), n = Math.sin(a), x = st.x * c - st.z * n, z = st.x * n + st.z * c;
+      if (dirFree(e, x, z, L)) return { x, z, k };
+    }
+    return null;
+  };
+  // 2초 동안 1m도 못 움직였으면 반대쪽으로
+  if (!e.side) { e.markT = 2; e.markX = m.x; e.markZ = m.z; }
+  else if ((e.markT -= dt) <= 0) { if (Math.hypot(m.x - e.markX, m.z - e.markZ) < 1) e.side = -e.side; e.markT = 2; e.markX = m.x; e.markZ = m.z; }
+  let d = e.side ? turn(e.side) : null;
+  if (!d) { const a = turn(1), b = turn(-1); d = !a ? b : !b ? a : a.k <= b.k ? a : b; if (d) e.side = d === a ? 1 : -1; }
+  e.sideT = 0.4;
+  return d ? { x: d.x, z: d.z, direct: false, hold: false } : st;
+}
+function pushOut(e, x, z) { // 나무·바위 안으로 들어간 만큼 밀어냄
+  const pr = propRadius(e.R);
+  for (const t of e.props) {
+    const dx = x - t.x, dz = z - t.z, d = Math.hypot(dx, dz), min = t.r + pr;
+    if (d < min) { if (d > 0.001) { x = t.x + dx / d * min; z = t.z + dz / d * min; } else x = t.x + min; }
+  }
+  return [x, z];
+}
 // 벽을 넘지 않게 이동: 0.1m씩 나눠 움직이고, 막히면 벽을 따라 미끄러짐
-function moveEnemy(e, mx, mz) {
-  const m = e.mesh.position, n = Math.max(1, Math.ceil(Math.hypot(mx, mz) / 0.1)); mx /= n; mz /= n;
+function moveEnemy(e, sx, sz) {
+  const m = e.mesh.position, n = Math.max(1, Math.ceil(Math.hypot(sx, sz) / 0.1)); sx /= n; sz /= n;
   for (let k = 0; k < n; k++) {
+    const [ox, oz] = pushOut(e, m.x + sx, m.z + sz), mx = ox - m.x, mz = oz - m.z;
     const H = navHouse(m.x, m.z) || navHouse(m.x + mx, m.z + mz);
     if (!H) { m.x += mx; m.z += mz; continue; }
     const mask = H.nav.mask(e.R); let [x, z] = toLocal(H, m.x, m.z);
@@ -707,7 +760,7 @@ const $ = (id) => document.getElementById(id);
 const ui = {
   hud: $('hud'), loading: $('loading'), fps: $('fps'),
   wave: $('wave'), enemies: $('enemies'), banner: $('banner'), hp: $('hpfill'), hpt: $('hptext'), st: $('stfill'), stt: $('sttext'),
-  mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), map: $('minimap'), vig: $('vignette'),
+  mag: $('mag'), reserve: $('reserve'), reloadtip: $('reloadtip'), score: $('score'), map: $('minimap'), bossbars: $('bossbars'), vig: $('vignette'),
   hit: $('hitmarker'), cross: $('crosshair'), touchEl: $('touch'), indoor: $('indoor'),
   slotSg: $('slot-shotgun'), slotSgAmmo: $('slot-sgammo'), keySg: $('key-shotgun'), slotGun: $('slot-gun'), slotKat: $('slot-katana'), slotAmmo: $('slot-ammo'), keyGun: $('key-gun'), keyKat: $('key-katana'), slotState: $('slot-state'),
 };
@@ -813,7 +866,7 @@ function spawnEnemy(boss = false) {
     mesh, mat, boss, scale, R, hp, maxHp: hp, hb: B ? HITBOX_MATRON : HITBOX,
     speed: (B ? s.speed * B.speed : s.nSpeed) * (0.9 + Math.random() * 0.2),
     dmg: B ? s.dmg * B.dmg : s.nDmg, atkCd: 0, flash: 0, dying: 0, fadeIn: 1, phase: Math.random() * 10,
-    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, skillCd: 3 + Math.random() * 3, cast: 0, stun: 0, backoff: 0,
+    blinkCd: 3 + Math.random() * 5, screamCd: 4 + Math.random() * 8, skillCd: 3 + Math.random() * 3, cast: 0, props: [], side: 0, sideT: 0, markT: 0, markX: 0, markZ: 0, stun: 0, backoff: 0,
   };
   enemies.push(e);
   if (Math.random() < 0.5 || boss) sfx.scream(mesh.position, boss ? 0.5 : 1);
@@ -1419,7 +1472,7 @@ function updateEnemies(dt) {
     }
 
     // 추적 + 분리
-    const st = steer(e), push = st.direct ? 1.5 : 0.5; // 문·복도에서는 서로 덜 밀어 막히지 않게
+    const st = avoidProps(e, steer(e), dist, dt), push = st.direct ? 1.5 : 0.5; // 문·복도에서는 서로 덜 밀어 막히지 않게
     let vx = st.x, vz = st.z;
     for (const o of enemies) {
       if (o === e || o.dying) continue;
@@ -1573,7 +1626,20 @@ function drawMinimap() {
   c.strokeStyle = 'rgba(255,255,255,.4)'; c.lineWidth = 4; c.beginPath(); c.arc(C, C, C - 3, 0, 7); c.stroke();
 }
 
+// 화면 맨 위 보스 체력바 (샌드박스에서 보스가 여럿이면 3개까지)
+function updateBossBars() {
+  const bs = enemies.filter(e => e.boss && !e.dying).slice(0, 3), el = ui.bossbars;
+  while (el.children.length < bs.length) { const d = document.createElement('div'); d.className = 'bossbar'; d.innerHTML = '<div class="bfill"></div><span></span>'; el.append(d); }
+  while (el.children.length > bs.length) el.lastChild.remove();
+  document.body.style.setProperty('--boss', bs.length);
+  bs.forEach((e, i) => {
+    const [fill, txt] = el.children[i].children, hp = Math.max(0, Math.ceil(e.hp));
+    fill.style.width = `${hp / e.maxHp * 100}%`; txt.textContent = `${e.boss === 'final' ? '최종보스' : '중간보스'} · 할로우 매트론  ${hp} / ${e.maxHp}`;
+  });
+}
+
 function updateHUD(dt) {
+  updateBossBars();
   const sbx = SBX();
   ui.wave.textContent = `WAVE ${G.wave} / ${totalWaves()}` + (sbx ? ` · 샌드박스${sbx.god ? ' · 무적' : ''}${sbx.fly ? ' · 날기' : ''}` : '');
   ui.touchEl.classList.toggle('flying', !!sbx?.fly);
@@ -1695,4 +1761,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
