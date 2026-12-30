@@ -22,7 +22,7 @@ export const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'M
 
 export const ACTIONS = {
   forward: '앞으로', back: '뒤로', left: '왼쪽', right: '오른쪽',
-  sprint: '달리기', jump: '점프', slide: '슬라이딩', talk: '대화 (기사)', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (AK → 카타나 → 샷건)', pause: '일시정지',
+  sprint: '달리기', jump: '점프', slide: '슬라이딩', talk: '대화 · 문 여닫기', reload: '재장전', fire: '사격 / 베기', aim: '조준', weapon: '무기 교체 (AK → 카타나 → 샷건)', pause: '일시정지',
 };
 
 export const DEFAULTS = {
