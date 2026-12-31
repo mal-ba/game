@@ -41,6 +41,8 @@ export const DEFAULTS = {
   padSens: 1.0, padInvertY: false, padDeadzone: 0.15, padSwap: false, padVibration: true, padAimAssist: true, padAimMode: 'hold',
   // 휴대폰
   touchSens: 1.0, touchSize: 1.0, touchOpacity: 0.55, touchLeft: false, touchAimAssist: true, touchSprintMode: 'button', // 이전 이름 touchSprint('auto' 기본값)는 버리고 버튼 전용으로 초기화
+  // 옮긴 버튼의 가운데 위치 { x, y } (화면 너비·높이 대비 0~1). null = 기본 배치
+  touchPos: { stick: null, fire: null, aim: null, jump: null, reload: null, sprint: null, weapon: null, slide: null, descend: null, talk: null, pause: null },
   // 샌드박스 모드 (메인 메뉴 → 샌드박스). 배율(×)은 일반 게임 값 대비
   rev: 3, // 기본값을 바꿨을 때 저장된 옛 기본값을 한 번 옮기기 위한 번호
   sandbox: {
