@@ -5,6 +5,7 @@ import { input, initInput, pollInput, showTouch, rumble, clearInput, resetToggle
 import * as menu from './menu.js';
 import { createKnight } from './knight.js?v=1';
 import { buildCave, caveShape, CAVE_DIM } from './cave.js?v=2';
+import { createEnding } from './ending.js?v=1';
 import { createNavGrid, placeShelves } from './nav.js?v=2';
 import { initMusic, setMusicMode, setMusicVolume, updateMusic, speak, stopSpeech } from './music.js';
 
@@ -109,10 +110,12 @@ const HOUSES = (() => {
   });
   return out;
 })();
+let HOME = null; // 엔딩 집터 { x, z, y, r }. 엔딩 동안만 땅을 평평하게
 let CAVE = null; // 엔딩 동굴 { x, z, y, c, s, px, pz(땅을 고른 원의 중심), mesh, cat, hidden, verts }
 function heightAt(x, z) {
   let h = heightRaw(x, z);
   if (CAVE) { const d = Math.hypot(x - CAVE.px, z - CAVE.pz), r = CAVE_DIM.pad; if (d < r + 14) h += (CAVE.y - h) * (1 - smooth(r, r + 14, d)); }
+  if (HOME) { const d = Math.hypot(x - HOME.x, z - HOME.z); if (d < HOME.r + 14) h += (HOME.y - h) * (1 - smooth(HOME.r, HOME.r + 14, d)); }
   for (const H of HOUSES) {
     const d = Math.hypot(x - H.x, z - H.z);
     if (d < H.r + 14) h += (H.y - h) * (1 - smooth(H.r + 1.5, H.r + 14, d));
@@ -495,7 +498,9 @@ const moon = new THREE.DirectionalLight(0xbfd0ff, 1.6);
 moon.position.set(-200, 260, -120);
 scene.add(moon);
 
-// 하늘 돔
+// 하늘 돔: 카메라 위치만 따라가고 방향은 고정 (고개를 돌려도 달과 별이 제자리)
+const skyRoot = new THREE.Group(); scene.add(skyRoot);
+const MOON_DIR = new THREE.Vector3(-0.72, 0.54, -0.43).normalize(), MOON_R = 62; // 달빛과 같은 방위, 고도 약 33도
 {
   const g = new THREE.SphereGeometry(1200, 32, 16);
   const m = new THREE.ShaderMaterial({
@@ -504,15 +509,15 @@ scene.add(moon);
     vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
     fragmentShader: 'uniform vec3 top, bot; varying vec3 p; void main(){ float t = smoothstep(0.0, 0.6, p.y); float st = step(0.9985, fract(sin(dot(floor(p*400.), vec3(12.9898,78.233,37.719)))*43758.5453)) * smoothstep(0.1,0.4,p.y); gl_FragColor = vec4(mix(bot, top, t) + st*0.6, 1.);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
   });
-  const sky = new THREE.Mesh(g, m); sky.renderOrder = -1; camera.add(sky);
-  // 달
+  const sky = new THREE.Mesh(g, m); sky.renderOrder = -3; sky.frustumCulled = false; skyRoot.add(sky);
+  // 달무리 (달 모델은 loadAssets 에서 붙임)
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const x = c.getContext('2d'); const gr = x.createRadialGradient(64, 64, 10, 64, 64, 64);
-  gr.addColorStop(0, '#fff'); gr.addColorStop(0.35, '#dde6ff'); gr.addColorStop(0.45, 'rgba(160,180,255,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  gr.addColorStop(0, 'rgba(190,205,255,.55)'); gr.addColorStop(0.35, 'rgba(170,190,255,.4)'); gr.addColorStop(0.6, 'rgba(150,175,255,.1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
   x.fillStyle = gr; x.fillRect(0, 0, 128, 128);
   const ms = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), fog: false, depthWrite: false }));
-  ms.position.copy(moon.position).normalize().multiplyScalar(1000); ms.scale.setScalar(160);
-  camera.add(ms);
+  ms.position.copy(MOON_DIR).multiplyScalar(1010); ms.scale.setScalar(MOON_R * 6.2); ms.renderOrder = -2;
+  skyRoot.add(ms);
 }
 
 // 지형
@@ -779,7 +784,7 @@ const loader = new GLTFLoader();
 const loadProg = {};
 const loadGLB = (url) => new Promise((res, rej) => loader.load(url, g => res(g), e => {
   loadProg[url] = e.total ? e.loaded / e.total : 0.5;
-  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 22 * 100) + '%';
+  const v = Object.values(loadProg); document.getElementById('loadfill').style.width = (v.reduce((a, b) => a + b, 0) / 27 * 100) + '%';
 }, rej));
 let momoGeo = null, momoGeoHi = null, momoGeoLow = null;
 let matronGeo = null, matronGeoHi = null, matronGeoLow = null, eyeTex = null;
@@ -790,7 +795,7 @@ const katanaRoot = new THREE.Group(); camera.add(katanaRoot);
 const katanaSwing = new THREE.Group(); katanaRoot.add(katanaSwing);
 katanaRoot.visible = false;
 const muzzle = new THREE.Object3D(), muzzleSg = new THREE.Object3D();
-let catGeo = null, knight = null; // createKnight 결과 (한 명뿐이라 모델을 다시 씀)
+let endGeo = null, catGeo = null, knight = null; // createKnight 결과 (한 명뿐이라 모델을 다시 씀)
 let akModel, sgModel, shelfGeo, shellGeo = null;
 let flash, flashLight;
 
@@ -819,7 +824,7 @@ function makeIcon(geo, id, tilt) {
   r.dispose(); r.forceContextLoss?.();
 }
 async function loadAssets() {
-  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat', 'door_leaf', 'door_frame'];
+  const names = ['ak47', 'katana', 'magazine', 'momo_lod', 'momo_low', 'matron_hi', 'matron_lo', 'house_villa', 'house_villa_lo', 'house_apt', 'house_apt_lo', 'pines_hi', 'pines_lo', 'mossy_hi', 'mossy_lo', 'sentinels_hi', 'sentinels_lo', 'shotgun', 'shelf', 'shells', 'knight', 'cat', 'door_leaf', 'door_frame', 'moon', 'home', 'hero'];
   const [loaded, houseGrids] = await Promise.all([Promise.all(names.map(n => loadGLB(`models/${n}.glb?v=10`))),
     Promise.all(['villa', 'apt'].map(k => fetch(`models/house_${k}.json?v=2`).then(r => r.json())))]);
   const G2 = {}; names.forEach((n, i) => loaded[i].scene.traverse(o => { if (o.isMesh) G2[n] = o.geometry; }));
@@ -835,6 +840,11 @@ async function loadAssets() {
   setTimeout(() => { knight = createKnight(loaded[names.indexOf('knight')], { gun: akModel, shotgun: sgModel, katana: kat }); }); // 총 모델이 준비된 뒤
   // HUD 무기 슬롯 아이콘: 실제 모델을 실루엣으로 렌더링 (AK는 총구 -X, 카타나는 칼끝 -X → 둘 다 왼쪽을 향함)
   makeIcon(G2.ak47, 'icon-gun', 0); makeIcon(kg, 'icon-katana', 0.18); makeIcon(G2.shotgun, 'icon-shotgun', 0);
+  { // 달: 스스로 빛나는 구. 하늘과 함께 카메라를 따라다녀 가까워지지 않음
+    const m = new THREE.Mesh(G2.moon, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false })); m.material.color.setScalar(1.5);
+    m.scale.setScalar(MOON_R); m.position.copy(MOON_DIR).multiplyScalar(1000); m.lookAt(0, 0, 0); m.renderOrder = -1; skyRoot.add(m);
+  }
+  endGeo = { home: G2.home, hero: G2.hero };
   magGeo = G2.magazine; magGeo.computeVertexNormals(); magGeo.center();
   buildProps({
     pines: { hi: G2.pines_hi, lo: G2.pines_lo }, mossy: { hi: G2.mossy_hi, lo: G2.mossy_lo }, sentinels: { hi: G2.sentinels_hi, lo: G2.sentinels_lo },
@@ -1036,12 +1046,12 @@ function bossCfg(kind) {
 function clearWorld() {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
-  clearShocks(); removeAlly(); removeCave();
+  clearShocks(); removeAlly(); removeCave(); ending.remove();
 }
 function newGame(sandbox = false) {
   enemies.forEach(e => scene.remove(e.mesh)); enemies.length = 0;
   pickups.forEach(p => scene.remove(p.mesh)); pickups.length = 0;
-  clearShocks(); removeAlly(); removeCave();
+  clearShocks(); removeAlly(); removeCave(); ending.remove();
   G = {
     state: 'intermission', wave: 0, timer: 3, toSpawn: 0, spawnCd: 0, stats: null,
     hp: CFG.playerHP, sta: CFG.stamina, staCd: 0, exhausted: false,
@@ -1295,17 +1305,18 @@ function endGame(win) {
   G.over = true; G.state = 'over';
   document.exitPointerLock?.();
   ui.hud.classList.add('hidden'); showTouch(false); showDialog(false);
+  $('intro').classList.add('hidden'); $('over').classList.toggle('win', win);
   menu.show('over', { replace: true });
   $('overtitle').textContent = win ? '고양이를 찾았다' : '사망';
-  speak(win ? '고양이를 찾았다. 이제 집으로 돌아가자' : '사망'); setMusicMode('menu');
+  if (!win) speak('사망'); setMusicMode('menu');
   $('overtitle').style.color = win ? '#4e6' : '#c11';
   const acc = G.shots ? Math.round(G.hits / G.shots * 100) : 0;
-  $('overstats').innerHTML = `${G.sandbox ? '<small>샌드박스</small><br>' : ''}${win ? '품에 안은 고양이와 함께 산을 내려왔다.<br>' : ''}도달 웨이브 <b>${G.wave} / ${totalWaves()}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
+  $('overstats').innerHTML = `${G.sandbox ? '<small>샌드박스</small><br>' : ''}${win ? '고양이와 함께 집으로 돌아왔다.<br>' : ''}도달 웨이브 <b>${G.wave} / ${totalWaves()}</b><br>처치 <b>${G.kills}</b> · 헤드샷 <b>${G.heads}</b> · 명중률 <b>${acc}%</b><br>
     생존 시간 <b>${Math.floor(G.time / 60)}분 ${Math.floor(G.time % 60)}초</b><br>점수 <b>${Math.floor(G.score)}</b>`;
 }
 
 // ───────────────────────── 흐름 / 입력 ─────────────────────────
-let mode = 'loading'; // loading | gate | intro | menu | play
+let mode = 'loading'; // loading | gate | intro | menu | play | ending
 let inputGrace = 0; // 메뉴에서 누른 버튼이 게임 입력으로 새지 않게
 let swallowClicksUntil = 0;
 addEventListener('click', e => { if (performance.now() < swallowClicksUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
@@ -1957,7 +1968,7 @@ function renderTalk(voice) {
 function advanceTalk(gift) {
   const t = G?.talk; if (!t || t.wait > 0) return;
   if (t.i < t.lines.length - 1) { t.i++; t.wait = 0.25; renderTalk(true); return; }
-  if (!t.gift) { G.talk = null; showDialog(false); endGame(true); return; } // 고양이와의 대화가 끝나면 엔딩
+  if (!t.gift) { G.talk = null; showDialog(false); startEnding(); return; } // 고양이와의 대화가 끝나면 엔딩
   if (gift === undefined) return;
   const a = G.ally, first = !a.joined, [k, name] = GIFTS[gift], back = a.weapon !== k && a.weapon;
   a.joined = true; a.weapon = k; a.cd = 0.5; knight.setWeapon(k);
@@ -1980,6 +1991,29 @@ function updateTalk(dt, pad) {
   if (last && input.pick) advanceTalk(input.pick - 1);
   else if (input.talk || pad.a || fire || (input.jump && input.device === 'kb')) advanceTalk(last ? t.sel : undefined);
 }
+// ── 엔딩: 고양이를 찾은 뒤 집에서 고양이와 함께 앉아 있는 장면 (ending.js) ──
+const ending = createEnding({
+  THREE, scene, camera, smooth, subtitle: t => { $('introtext').textContent = t || $('introtext').textContent; $('introtext').classList.toggle('show', !!t); },
+  speak, meow: () => sfx.meow(null, 0.5), geo: () => ({ ...endGeo, cat: catGeo }),
+  setHome(h) { // 집터를 고르고, 돌려받을 때는 원래 지형으로
+    const p = h || HOME; if (!h) HOME.hidden.forEach(it => { it.off = false; });
+    HOME = h;
+    if (h) { h.y = heightRaw(h.x, h.z); h.hidden = []; for (const P of Object.values(PROPS)) for (const it of P.list) if (!it.off && h.clear(it.x, it.z, it.sc)) { it.off = true; h.hidden.push(it); } mist.position.set(h.x, h.y, h.z); }
+    reshapeTerrain(p.x, p.z); updateProps(true);
+  },
+  onEnd: () => endGame(true),
+});
+function startEnding() {
+  G.over = true; G.state = 'over'; mode = 'ending'; // 게임은 멈추고 기록만 남김
+  document.exitPointerLock?.(); clearInput(); showDialog(false); showTouch(false); ui.hud.classList.add('hidden');
+  clearWorld(); houseLight.intensity = 0; setMusicMode('menu');
+  $('intro').classList.remove('hidden'); $('introtitle').classList.remove('show'); $('introtext').classList.remove('show');
+  ending.start();
+}
+const skipEnding = () => { if (mode === 'ending' && ending.skippable()) { swallowClicksUntil = performance.now() + 500; stopSpeech(); ending.skip(); } };
+addEventListener('keydown', skipEnding);
+addEventListener('pointerdown', skipEnding);
+
 $('dialog').addEventListener('click', e => { const b = e.target.closest('[data-gift]'); advanceTalk(b ? +b.dataset.gift : undefined); });
 
 // ── 보스 파동: 지형을 따라 퍼지는 빛나는 고리. 벽은 통과함 (집 안에 숨어도 점프로 피해야 함) ──
@@ -2193,6 +2227,7 @@ function frame() {
     if (camera.fov !== 60) { camera.fov = 60; camera.updateProjectionMatrix(); }
     if (menuMomo) menuMomo.rotation.y = Math.atan2(camera.position.x, camera.position.z);
   }
+  if (mode === 'ending') { if (padEdges.any) skipEnding(); ending.update(dt); }
   if (mode !== 'play') { gunRoot.visible = false; katanaRoot.visible = false; }
   if (mode === 'play' && G && !G.over) {
     let near = 0; for (const e of enemies) if (!e.dying) near = Math.max(near, 1 - Math.min(1, e.mesh.position.distanceTo(player.pos) / 40));
@@ -2200,6 +2235,7 @@ function frame() {
   } else updateMusic(dt, 0);
   updateProps();
   updateFx(dt);
+  skyRoot.position.copy(camera.position);
   renderer.render(scene, camera);
 }
 
@@ -2235,4 +2271,4 @@ loadAssets().then(() => {
 frame();
 
 // 테스트용 훅
-window.__game = { doors, setDoor, updateDoors, get prompt() { return promptText; }, propTop, treeGrid, placeCave, startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
+window.__game = { startEnding, ending, startCatTalk, skyRoot, doors, setDoor, updateDoors, get prompt() { return promptText; }, propTop, treeGrid, placeCave, startFind, updateFind, get CAVE() { return CAVE; }, rockHit, spawnAlly, updateAlly, updateTalk, startTalk, advanceTalk, allySees, traceShot, updateWaves, get knight() { return knight; }, falloff, GUNS, medkits, resolveY, resMax, underRoof, houseHit, propsNear, propRadius, updateBossBars, switchWeapon, shoot, startReload, updateWeapon, updateHouses, updatePickups, killEnemy, shelves, pickups, restockShelves, dropPickup, get G() { return G; }, get mode() { return mode; }, enemies, player, camera, heightAt, props: PROPS, spawnEnemy, nextWave, input, settings, startGame, pauseGame, HOUSES, toLocal, toWorld, indoorAt, updateEnemies, updatePlayer, updateShocks, meleeHit, shocks, groundAt };
