@@ -1445,7 +1445,7 @@ function updateIntro(dt) {
   if (introT > INTRO_TURN && !introDone) {
     introDone = true; sfx.scream(new THREE.Vector3(0, 2, 0), 0.85); G_shakeIntro = 0.6;
     $('introtitle').classList.add('show');
-    setTimeout(() => { if (mode === 'intro') speak('모모. 산 속의 열여덟 웨이브', { rate: 0.75, pitch: 0.4, interrupt: false }); }, 700);
+    setTimeout(() => { if (mode === 'intro') speak('찾으세요', { rate: 0.75, pitch: 0.4, interrupt: false }); }, 700);
     const f = $('introflash'); f.style.transition = 'none'; f.style.opacity = 0.75;
     requestAnimationFrame(() => { f.style.transition = 'opacity 1.2s'; f.style.opacity = 0; });
   }
