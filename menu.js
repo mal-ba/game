@@ -1,9 +1,9 @@
 // 메뉴 화면, 설정 UI, 컨트롤러/키보드 메뉴 탐색
 import { settings, saveSettings, resetSection, DEFAULTS, DIFFICULTY, QUALITY, ACTIONS, PAD_NAMES, keyName } from './settings.js';
-import { captureNext, cancelCapture, isCapturing, padMenuEdges, getPad, layoutTouch } from './input.js';
+import { captureNext, cancelCapture, isCapturing, padMenuEdges, getPad, layoutTouch, stickOnLeft, mirrorTouch, startTouchEdit, resetTouchEdit, saveTouchEdit, endTouchEdit, touchRects } from './input.js';
 
 const $ = id => document.getElementById(id);
-const SCREENS = ['gate', 'menu', 'setup', 'settings', 'pause', 'over'];
+const SCREENS = ['gate', 'menu', 'setup', 'settings', 'pause', 'over', 'tedit'];
 const stack = [];
 let onChange = () => {};
 export function setOnChange(fn) { onChange = fn; }
@@ -86,10 +86,11 @@ const TABS = [
     { choice: 'padAimAssist', label: '조준 보정', sub: '귀신 위에서 시점이 느려짐', opts: yn },
     { choice: 'padVibration', label: '진동', opts: yn },
   ] },
-  { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprintMode'], rows: () => [
-    { diagram: [['화면 왼쪽 드래그', settings.touchLeft ? '시점' : '이동 스틱'], ['화면 오른쪽 드래그', settings.touchLeft ? '이동 스틱' : '시점'],
+  { id: 'touch', label: '휴대폰 조작', reset: ['touchSens', 'touchSize', 'touchOpacity', 'touchLeft', 'touchAimAssist', 'touchSprintMode', 'touchPos'], rows: () => [
+    { diagram: [['화면 왼쪽 드래그', stickOnLeft() ? '이동 스틱' : '시점'], ['화면 오른쪽 드래그', stickOnLeft() ? '시점' : '이동 스틱'],
       ['발사 버튼', '누른 채 드래그하면 조준도 됨'], ['조준 · 달리기', '한 번 누르면 켜짐/꺼짐'], ['무기 버튼', 'AK → 카타나 → 샷건']] },
     { range: 'touchSens', label: '시점 감도', min: 0.3, max: 3, step: 0.05 },
+    { run: openTouchEdit, label: '버튼 위치 바꾸기', sub: '버튼과 스틱을 손가락으로 끌어서 옮김', btn: Object.values(settings.touchPos).some(Boolean) ? '편집 (바꿈)' : '편집' },
     { range: 'touchSize', label: '버튼 크기', min: 0.7, max: 1.5, step: 0.05 },
     { range: 'touchOpacity', label: '버튼 투명도', min: 0.15, max: 1, step: 0.05 },
     { choice: 'touchLeft', label: '왼손잡이 배치', sub: '스틱과 버튼 좌우 바꾸기', opts: yn },
@@ -192,6 +193,7 @@ function renderTab() {
     if (r.sect) return `<div class="sect">${r.sect}</div>`;
     if (r.note) return `<div class="foot">${r.note}</div>`;
     if (r.diagram) return `<div class="diagram">${r.diagram.map(([a, b]) => `<div><b>${a}</b> · ${b}</div>`).join('')}</div>`;
+    if (r.run) return `<div class="row nav" data-row="${i}"><span class="lab">${r.label}<small>${r.sub}</small></span><span class="ctl"><span class="key">${r.btn}</span></span></div>`;
     if (r.bind) {
       const v = settings[r.bind][r.action];
       const name = r.bind === 'kb' ? keyName(v) : (PAD_NAMES[v] ?? `버튼 ${v}`);
@@ -228,6 +230,7 @@ function changeRow(i, dir) {
 function activateRow(i) {
   const r = rows[i]; if (!r) return;
   if (r.choice) return changeRow(i, 1);
+  if (r.run) return r.run();
   if (r.bind) {
     const el = $('bind-' + i); el.textContent = r.bind === 'kb' ? '키를 누르세요…' : '버튼을 누르세요…'; el.classList.add('wait');
     setTimeout(() => captureNext(r.bind, code => {
@@ -241,7 +244,7 @@ function activateRow(i) {
     }), 120);
   }
 }
-function commit(key) { saveSettings(); onChange(key); if (key.startsWith('touch')) layoutTouch(); }
+function commit(key) { if (key === 'touchLeft') mirrorTouch(); saveSettings(); onChange(key); if (key.startsWith('touch')) layoutTouch(); }
 
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]');
@@ -269,6 +272,26 @@ $('st-reset').onclick = () => {
   } else { resetSection(t.reset); t.reset.forEach(k => onChange(k)); layoutTouch(); }
   renderTab();
 };
+// ── 휴대폰 버튼 위치 편집 화면 ──
+let hudHidden = true;
+function openTouchEdit() {
+  hudHidden = $('hud').classList.contains('hidden'); $('hud').classList.remove('hidden'); // 미니맵·체력·무기 칸을 가리지 않는지 보이게
+  show('tedit');
+  startTouchEdit(bad => { $('te-msg').textContent = bad ? '노란 버튼이 서로 겹쳐 있어요' : '버튼과 스틱을 끌어서 옮기세요'; $('te-msg').classList.toggle('bad', bad); placeEditBar(); });
+}
+function placeEditBar() { // 안내 상자가 버튼과 가장 덜 겹치는 자리로 비켜남 (가운데 우선)
+  const bar = $('te-bar'), rects = touchRects(), w = bar.offsetWidth, h = bar.offsetHeight; let best = null;
+  for (const fy of [0.4, 0.2, 0.6, 0, 0.8, 1]) for (const fx of [0.5, 0.35, 0.65, 0.2, 0.8, 0, 1]) {
+    const x = 6 + (innerWidth - w - 12) * fx, y = 6 + (innerHeight - h - 12) * fy;
+    const area = rects.reduce((s, r) => s + Math.max(0, Math.min(x + w, r.right) - Math.max(x, r.left)) * Math.max(0, Math.min(y + h, r.bottom) - Math.max(y, r.top)), 0);
+    if (!best || area < best.area - 1) best = { x, y, area };
+  }
+  bar.style.left = best.x + 'px'; bar.style.top = best.y + 'px';
+}
+onBack('tedit', () => { endTouchEdit(); $('hud').classList.toggle('hidden', hudHidden); });
+$('te-save').onclick = () => { saveTouchEdit(); saveSettings(); back(); };
+$('te-reset').onclick = () => resetTouchEdit();
+$('te-cancel').onclick = () => back();
 $('st-go').onclick = () => sbStart?.();
 $('st-close').onclick = () => back();
 

@@ -250,3 +250,20 @@ body { --boss: 0; --bh: 30px; }
 #touch .talkbtn { display: none; left: 50%; bottom: 16%; margin-left: calc(-32px * var(--ts)); border-color: #46e88a; opacity: 1; }
 #touch.cantalk .talkbtn { display: block; }
 @media (pointer: coarse) { #prompt { display: none; } #dialog { padding: 10px 16px; bottom: 10px; } #dlg-text { font-size: 16px; margin: 4px 0 8px; } #dlg-choices button { padding: 10px; } }
+
+/* 옮긴 버튼: --px/--py = 가운데 위치(%), --hw/--hh = 반 크기. 화면이 작아져도 밖으로 나가지 않음 */
+#touch .tb { --hw: calc(32px * var(--ts)); --hh: var(--hw); }
+#touch .tb.big { --hw: calc(48px * var(--ts)); }
+#touch .tb.pausebtn { --hw: 24px; --hh: 20px; }
+#touch .stick { --hw: calc(60px * var(--ts)); --hh: var(--hw); }
+#touch .placed.placed.placed { left: clamp(var(--hw), var(--px), calc(100% - var(--hw))); top: clamp(var(--hh), var(--py), calc(100% - var(--hh))); right: auto; bottom: auto;
+  margin: calc(var(--hh) * -1) 0 0 calc(var(--hw) * -1); }
+/* 위치 편집 화면 */
+#tedit { background: none; z-index: 12; pointer-events: none; } /* 저장 버튼이 조작 버튼에 가리지 않게 맨 위 */
+#te-bar { position: absolute; pointer-events: auto; width: max-content; max-width: 94vw; padding: 10px 14px; background: rgba(12,10,12,.92); border: 1px solid #a33; }
+#te-msg { margin: 0; font-size: 15px; color: #ddd; } #te-msg.bad { color: #fc3; }
+#te-bar .actions { justify-content: center; margin-top: 8px; gap: 8px; } #te-bar .nav { font-size: 15px; padding: 9px 16px; }
+#touch.editing { z-index: 11; pointer-events: none; background: rgba(0,0,0,.55); }
+#touch.editing .tb, #touch.editing .stick { display: block; pointer-events: auto; touch-action: none; cursor: grab; opacity: max(.7, var(--to)); }
+#touch.editing .bad { border-color: #fc3; background: rgba(150,110,0,.6); }
+#touch.editing .drag { border-color: #fff; background: rgba(200,30,30,.6); opacity: 1; }

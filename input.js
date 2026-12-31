@@ -1,5 +1,5 @@
 // 통합 입력: 키보드/마우스, Xbox 컨트롤러(Gamepad API), 휴대폰 터치
-import { settings } from './settings.js';
+import { settings, DEFAULTS } from './settings.js';
 
 export const input = {
   moveX: 0, moveY: 0,       // -1..1 (y+ = 앞)
@@ -111,10 +111,11 @@ const touch = {
 export function touchActive() { return touch.active; }
 
 function setupTouch() {
-  const el = document.getElementById('touch'); touch.el = el;
+  const el = document.getElementById('touch'); touch.el = el; setupTouchEdit(el);
   touch.stick = el.querySelector('.stick'); touch.knob = el.querySelector('.knob');
   const R = () => 55 * settings.touchSize;
   el.addEventListener('touchstart', e => {
+    if (edit) { e.preventDefault(); return; }
     input.device = 'touch';
     for (const t of e.changedTouches) {
       const b = t.target.closest('[data-btn]');
@@ -123,7 +124,7 @@ function setupTouch() {
         if (a === 'fire' && touch.lookId === null) { touch.lookId = t.identifier; touch.lx = t.clientX; touch.ly = t.clientY; }
         continue;
       }
-      const leftSide = (t.clientX < innerWidth / 2) !== settings.touchLeft;
+      const leftSide = (t.clientX < innerWidth / 2) === stickOnLeft();
       if (leftSide && touch.moveId === null) {
         touch.moveId = t.identifier; touch.sx = t.clientX; touch.sy = t.clientY;
         touch.stick.style.left = t.clientX + 'px'; touch.stick.style.top = t.clientY + 'px'; touch.stick.classList.add('on');
@@ -148,7 +149,7 @@ function setupTouch() {
   }, { passive: false });
   const end = e => {
     for (const t of e.changedTouches) {
-      if (t.identifier === touch.moveId) { touch.moveId = null; touch.mx = touch.my = touch.over = 0; touch.knob.style.transform = ''; touch.stick.classList.remove('on'); }
+      if (t.identifier === touch.moveId) { touch.moveId = null; touch.mx = touch.my = touch.over = 0; touch.knob.style.transform = ''; touch.stick.classList.remove('on'); placeTouch('stick', settings.touchPos.stick); }
       if (t.identifier === touch.lookId) touch.lookId = null;
       for (const a in touch.buttons) if (touch.buttons[a] === t.identifier) {
         delete touch.buttons[a]; el.querySelector(`[data-btn="${a}"]`)?.classList.remove('on');
@@ -157,11 +158,64 @@ function setupTouch() {
   };
   el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
 }
-export function layoutTouch() {
+// ── 버튼 배치 ──
+const validPos = p => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+export const stickOnLeft = () => validPos(settings.touchPos.stick) ? settings.touchPos.stick.x < 0.5 : !settings.touchLeft; // 이동 스틱을 놓은 쪽 절반이 이동 구역
+const touchItem = name => name === 'stick' ? touch.stick : touch.el.querySelector(`[data-btn="${name}"]`);
+function placeTouch(name, p) { // p 가 없으면 기본 배치 (style.css). 화면 밖으로 나가지 않게 하는 것도 css 의 .placed
+  const b = touchItem(name), ok = validPos(p), group = touch.el.querySelector('.tbtns');
+  b.style.left = b.style.top = ''; b.classList.toggle('placed', ok);
+  if (ok) { b.style.setProperty('--px', p.x * 100 + '%'); b.style.setProperty('--py', p.y * 100 + '%'); }
+  if (!b.matches('.stick, .talkbtn, .pausebtn')) { const to = ok ? touch.el : group; if (b.parentElement !== to) to.append(b); } // 왼손잡이 배치의 좌우 뒤집기를 받지 않게 묶음 밖으로
+}
+export function mirrorTouch() { for (const p of Object.values(settings.touchPos)) if (validPos(p)) p.x = 1 - p.x; }
+
+// ── 버튼 위치 편집: 실제 버튼을 끌어서 옮김 ──
+let edit = null; // { pos: 지금 위치, moved: 옮긴 버튼, base: 편집 전 저장값, drag, onMove }
+function loadEdit(base) {
+  layoutTouch(base); const pos = {};
+  for (const name in base) { const r = touchItem(name).getBoundingClientRect(); pos[name] = { x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight }; }
+  Object.assign(edit, { base, pos, moved: new Set(), drag: null });
+  for (const name in pos) placeTouch(name, pos[name]);
+  edit.onMove(touchOverlaps());
+}
+export function startTouchEdit(onMove) {
+  edit = { onMove, wasHidden: touch.el.classList.contains('hidden') }; touch.reset();
+  touch.el.classList.remove('hidden'); touch.el.classList.add('editing'); loadEdit(structuredClone(settings.touchPos));
+}
+export function resetTouchEdit() { loadEdit(structuredClone(DEFAULTS.touchPos)); }
+export function saveTouchEdit() { for (const name in edit.pos) settings.touchPos[name] = edit.moved.has(name) ? edit.pos[name] : edit.base[name]; } // 안 옮긴 버튼은 기본 배치를 계속 따름
+export function endTouchEdit() {
+  touch.el.classList.remove('editing'); touch.el.classList.toggle('hidden', edit.wasHidden); edit = null;
+  touch.el.querySelectorAll('.bad, .drag').forEach(b => b.classList.remove('bad', 'drag')); layoutTouch();
+}
+export const touchRects = () => Object.keys(edit.pos).map(n => touchItem(n).getBoundingClientRect());
+function touchOverlaps() { // 겹친 버튼 표시. 슬라이딩과 하강은 동시에 안 나와서 겹쳐도 됨
+  const list = Object.keys(edit.pos).map(name => { const el = touchItem(name), r = el.getBoundingClientRect(); return { name, el, x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.width, r.height) / 2, bad: false }; });
+  for (const a of list) for (const b of list) if (a !== b && !(['slide', 'descend'].includes(a.name) && ['slide', 'descend'].includes(b.name)) && Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r - 3) a.bad = true;
+  list.forEach(a => a.el.classList.toggle('bad', a.bad)); return list.some(a => a.bad);
+}
+function setupTouchEdit(el) {
+  el.addEventListener('pointerdown', e => {
+    if (!edit || edit.drag) return; const b = e.target.closest('[data-btn], .stick'); if (!b) return;
+    const r = b.getBoundingClientRect(); e.preventDefault(); b.classList.add('drag');
+    edit.drag = { id: e.pointerId, b, name: b.dataset.btn || 'stick', dx: r.left + r.width / 2 - e.clientX, dy: r.top + r.height / 2 - e.clientY, hw: r.width / 2, hh: r.height / 2 };
+  });
+  addEventListener('pointermove', e => {
+    const d = edit?.drag; if (!d || e.pointerId !== d.id) return;
+    const lim = (v, h, size) => Math.min(size - h, Math.max(h, v)) / size;
+    edit.pos[d.name] = { x: lim(e.clientX + d.dx, d.hw, innerWidth), y: lim(e.clientY + d.dy, d.hh, innerHeight) };
+    edit.moved.add(d.name); placeTouch(d.name, edit.pos[d.name]);
+  });
+  const drop = e => { const d = edit?.drag; if (!d || e.pointerId !== d.id) return; d.b.classList.remove('drag'); edit.drag = null; edit.onMove(touchOverlaps()); };
+  addEventListener('pointerup', drop); addEventListener('pointercancel', drop);
+}
+export function layoutTouch(pos = settings.touchPos) {
   const el = touch.el; if (!el) return;
   el.style.setProperty('--ts', settings.touchSize);
   el.style.setProperty('--to', settings.touchOpacity);
   el.classList.toggle('lefty', settings.touchLeft);
+  for (const name in DEFAULTS.touchPos) placeTouch(name, pos[name]);
 }
 export function showTouch(on) { touch.active = on; touch.el?.classList.toggle('hidden', !on); if (!on) touch.reset(); }
 
